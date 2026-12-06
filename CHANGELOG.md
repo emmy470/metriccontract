@@ -18,6 +18,7 @@ All notable changes to this project are documented in this file.
   drift.
 - 170 unit/integration tests using the standard library test runner and pytest;
   CLI subprocesses are included in coverage (86% total, threshold 85%).
+- Published to PyPI as `metriccontract 0.1.0`.
 
 ### Security
 

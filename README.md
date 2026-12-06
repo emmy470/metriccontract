@@ -5,6 +5,7 @@
 扫描数仓 SQL，把 `SUM / COUNT DISTINCT / WHERE / GROUP BY / JOIN` 抽成语义指纹；改动 SQL 后与基线比对，在 PR 阶段指出「GMV 的哪条口径变了」，并用稳定退出码拦截。
 
 [![CI](https://github.com/emmy470/metriccontract/actions/workflows/ci.yml/badge.svg)](https://github.com/emmy470/metriccontract/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/metriccontract.svg)](https://pypi.org/project/metriccontract/)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
@@ -16,7 +17,7 @@
 ## 30 秒 Quickstart
 
 ```bash
-pipx install "git+https://github.com/emmy470/metriccontract.git"
+pipx install metriccontract
 
 # 仓库自带合成示例：3 张表、4 个指标
 metriccontract check --config examples/demo-warehouse/metriccontract.yaml
@@ -82,13 +83,12 @@ powershell -ExecutionPolicy Bypass -File examples/demo-warehouse/run-demo.ps1
 ### 用户
 
 ```bash
-# PyPI 发布前，从 GitHub 安装：
-pipx install "git+https://github.com/emmy470/metriccontract.git"
-
-# PyPI 发布后：
 pipx install metriccontract
 # 或
 uv tool install metriccontract
+
+# 需要最新未发布版本时：
+pipx install "git+https://github.com/emmy470/metriccontract.git"
 ```
 
 ### 从源码开发
