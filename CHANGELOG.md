@@ -16,7 +16,8 @@ All notable changes to this project are documented in this file.
 - Composite GitHub Action with stable PR comment update.
 - Synthetic `examples/demo-warehouse` with 3 tables, 4 metrics, and 1 deliberate
   drift.
-- 126 unit/integration tests using the standard library test runner and pytest.
+- 170 unit/integration tests using the standard library test runner and pytest;
+  CLI subprocesses are included in coverage (86% total, threshold 85%).
 
 ### Security
 
