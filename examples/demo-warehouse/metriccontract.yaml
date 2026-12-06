@@ -1,0 +1,148 @@
+version: 1
+defaults:
+  dialect: hive
+  timezone: Asia/Shanghai
+  currency: CNY
+sql_paths:
+- sql/**/*.sql
+metrics:
+- name: aov_daily
+  description: 自动发现：sql/ads_aov_daily.sql:2
+  source: sql/ads_aov_daily.sql
+  tags: []
+  baseline:
+    fingerprint:
+      metric: aov_daily
+      model: demo_orders
+      aggregate: ratio
+      expression: SUM(paid_amount) / COUNT(DISTINCT order_id)
+      filters:
+      - dt >= '2020-01-01'
+      - pay_status = 'PAID'
+      time_grain: day
+      time_column: pay_date
+      distinct_keys:
+      - order_id
+      joins:
+      - left join demo_regions ON o.region_id = r.region_id
+      currency: CNY
+      timezone: Asia/Shanghai
+      extras: {}
+    recorded_at: '2026-12-06'
+    reason: init 自动生成，需人工确认
+  severity:
+    model: warn
+    aggregate: warn
+    expression: warn
+    filters: breaking
+    time_grain: breaking
+    time_column: breaking
+    distinct_keys: warn
+    joins: warn
+    currency: breaking
+    timezone: breaking
+    extras: info
+- name: gmv_daily
+  description: 自动发现：sql/ads_gmv_daily.sql:2
+  source: sql/ads_gmv_daily.sql
+  tags: []
+  baseline:
+    fingerprint:
+      metric: gmv_daily
+      model: demo_orders
+      aggregate: sum
+      expression: SUM(paid_amount)
+      filters:
+      - dt >= '2020-01-01'
+      - pay_status = 'PAID'
+      time_grain: day
+      time_column: pay_date
+      distinct_keys: []
+      joins: []
+      currency: CNY
+      timezone: Asia/Shanghai
+      extras: {}
+    recorded_at: '2026-12-06'
+    reason: init 自动生成，需人工确认
+  severity:
+    model: warn
+    aggregate: warn
+    expression: warn
+    filters: breaking
+    time_grain: breaking
+    time_column: breaking
+    distinct_keys: warn
+    joins: warn
+    currency: breaking
+    timezone: breaking
+    extras: info
+- name: paid_order_cnt_daily
+  description: 自动发现：sql/ads_order_count_daily.sql:2
+  source: sql/ads_order_count_daily.sql
+  tags: []
+  baseline:
+    fingerprint:
+      metric: paid_order_cnt_daily
+      model: demo_orders
+      aggregate: count_distinct
+      expression: COUNT(DISTINCT order_id)
+      filters:
+      - dt >= '2020-01-01'
+      - pay_status = 'PAID'
+      time_grain: day
+      time_column: pay_date
+      distinct_keys:
+      - order_id
+      joins: []
+      currency: CNY
+      timezone: Asia/Shanghai
+      extras: {}
+    recorded_at: '2026-12-06'
+    reason: init 自动生成，需人工确认
+  severity:
+    model: warn
+    aggregate: warn
+    expression: warn
+    filters: breaking
+    time_grain: breaking
+    time_column: breaking
+    distinct_keys: warn
+    joins: warn
+    currency: breaking
+    timezone: breaking
+    extras: info
+- name: refund_rate_daily
+  description: 自动发现：sql/ads_refund_rate_daily.sql:2
+  source: sql/ads_refund_rate_daily.sql
+  tags: []
+  baseline:
+    fingerprint:
+      metric: refund_rate_daily
+      model: demo_orders
+      aggregate: ratio
+      expression: SUM(CASE WHEN pay_status = 'REFUNDED' THEN paid_amount ELSE 0 END)
+        / SUM(paid_amount)
+      filters:
+      - dt >= '2020-01-01'
+      time_grain: day
+      time_column: pay_date
+      distinct_keys: []
+      joins: []
+      currency: CNY
+      timezone: Asia/Shanghai
+      extras: {}
+    recorded_at: '2026-12-06'
+    reason: init 自动生成，需人工确认
+  severity:
+    model: warn
+    aggregate: warn
+    expression: warn
+    filters: breaking
+    time_grain: breaking
+    time_column: breaking
+    distinct_keys: warn
+    joins: warn
+    currency: breaking
+    timezone: breaking
+    extras: info
+fail_on: warn

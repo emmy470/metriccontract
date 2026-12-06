@@ -1,0 +1,92 @@
+name: metriccontract
+description: "Unit tests for metric definitions: detect silent SQL metric drift in pull requests."
+author: emmy470
+
+inputs:
+  config:
+    description: "Path to metriccontract.yaml"
+    required: false
+    default: metriccontract.yaml
+  path:
+    description: "Optional SQL path override"
+    required: false
+    default: ""
+  fail_on:
+    description: "Exit threshold: breaking, warn, or never"
+    required: false
+    default: breaking
+  comment:
+    description: "Create or update a PR comment"
+    required: false
+    default: "true"
+  python_version:
+    description: "Python version used by this action"
+    required: false
+    default: "3.11"
+
+outputs:
+  exit-code:
+    description: "metriccontract check exit code"
+    value: ${{ steps.check.outputs.exit_code }}
+  report-path:
+    description: "Markdown report path"
+    value: ${{ steps.check.outputs.report_path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python_version }}
+
+    - name: Install metriccontract
+      shell: bash
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install "$GITHUB_ACTION_PATH/.."
+
+    - name: Check metric contracts
+      id: check
+      shell: bash
+      env:
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FAIL_ON: ${{ inputs.fail_on }}
+      run: |
+        set +e
+        EXTRA=()
+        if [ -n "$INPUT_PATH" ]; then
+          EXTRA+=(--path "$INPUT_PATH")
+        fi
+        metriccontract check \
+          --config "$INPUT_CONFIG" \
+          --format markdown \
+          --ci \
+          --fail-on "$INPUT_FAIL_ON" \
+          "${EXTRA[@]}" > metriccontract-report.md 2> metriccontract-error.log
+        code=$?
+        echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+        echo "report_path=metriccontract-report.md" >> "$GITHUB_OUTPUT"
+        cat metriccontract-report.md
+        if [ -s metriccontract-error.log ]; then
+          cat metriccontract-error.log >&2
+        fi
+        if [ -s metriccontract-report.md ]; then
+          cat metriccontract-report.md >> "$GITHUB_STEP_SUMMARY"
+        fi
+        exit 0
+
+    - name: Comment on pull request
+      if: ${{ inputs.comment == 'true' }}
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        METRICCONTRACT_REPORT: ${{ steps.check.outputs.report_path }}
+      run: |
+        python -m metriccontract.integrations.github_comment
+
+    - name: Enforce metriccontract result
+      shell: bash
+      run: |
+        exit "${{ steps.check.outputs.exit_code }}"

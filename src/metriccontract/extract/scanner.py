@@ -1,0 +1,191 @@
+"""Recursive SQL file discovery, parsing, and candidate extraction."""
+
+from __future__ import annotations
+
+import fnmatch
+import glob
+import os
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..errors import ScanError
+from ..models import Candidate, ScanIssue
+from .candidate import extract_candidates
+from .sqlglot_adapter import (
+    parse_error_line,
+    parse_statements,
+    statement_start_lines,
+    validate_dialect,
+)
+
+_IGNORED_DIRS = {
+    ".git",
+    ".hg",
+    ".svn",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tmp",
+    "dist",
+    "build",
+}
+
+
+@dataclass
+class ScanResult:
+    candidates: list[Candidate] = field(default_factory=list)
+    issues: list[ScanIssue] = field(default_factory=list)
+    files_scanned: int = 0
+
+
+def _is_ignored(path: Path, root: Path) -> bool:
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        relative = path
+    return any(part in _IGNORED_DIRS for part in relative.parts)
+
+
+def expand_sql_paths(
+    paths: Iterable[str | Path] | None,
+    *,
+    base_dir: str | Path | None = None,
+) -> list[Path]:
+    """Expand files, directories, and glob patterns into sorted SQL paths."""
+
+    root = Path(base_dir or Path.cwd()).resolve()
+    values = list(paths) if paths else [root]
+    found: set[Path] = set()
+    for value in values:
+        raw = str(value)
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        if any(char in raw for char in "*?[]"):
+            for match in glob.glob(str(candidate), recursive=True):
+                path = Path(match)
+                if path.is_dir():
+                    found.update(path.rglob("*.sql"))
+                elif path.suffix.lower() == ".sql":
+                    found.add(path)
+            continue
+        if candidate.is_dir():
+            found.update(candidate.rglob("*.sql"))
+        elif candidate.is_file() and candidate.suffix.lower() == ".sql":
+            found.add(candidate)
+    return sorted(
+        path.resolve()
+        for path in found
+        if path.is_file() and path.suffix.lower() == ".sql" and not _is_ignored(path, root)
+    )
+
+
+def _relative_source(path: Path, base_dir: Path) -> str:
+    try:
+        return path.relative_to(base_dir).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _read_sql(path: Path) -> tuple[str, str | None]:
+    raw = path.read_bytes()
+    for encoding in ("utf-8-sig", "gb18030"):
+        try:
+            return raw.decode(encoding), None if encoding == "utf-8-sig" else encoding
+        except UnicodeDecodeError:
+            continue
+    raise UnicodeDecodeError("utf-8", raw, 0, len(raw), f"无法解码 SQL 文件: {path}")
+
+
+def scan_paths(
+    paths: Iterable[str | Path] | None,
+    *,
+    base_dir: str | Path | None = None,
+    dialect: str = "hive",
+    timezone: str | None = None,
+    currency: str | None = None,
+) -> ScanResult:
+    """Scan SQL paths and return candidates plus non-fatal parse issues."""
+
+    root = Path(base_dir or Path.cwd()).resolve()
+    dialect = validate_dialect(dialect)
+    files = expand_sql_paths(paths, base_dir=root)
+    if not files:
+        raise ScanError(f"没有找到 .sql 文件: {', '.join(str(item) for item in (paths or [root]))}")
+
+    result = ScanResult(files_scanned=len(files))
+    seen: set[tuple[str, str, str, tuple[str, ...]]] = set()
+    for path in files:
+        source = _relative_source(path, root)
+        try:
+            sql, fallback_encoding = _read_sql(path)
+        except (OSError, UnicodeDecodeError) as exc:
+            result.issues.append(ScanIssue(source=source, line=1, message=str(exc)))
+            continue
+        if fallback_encoding:
+            # Keep the scan useful on legacy exports, but make the encoding
+            # visible in the report instead of silently guessing.
+            result.issues.append(
+                ScanIssue(
+                    source=source,
+                    line=1,
+                    message=f"非 UTF-8 文件，已按 {fallback_encoding} 解码",
+                    severity="warn",
+                )
+            )
+        starts = statement_start_lines(sql, dialect)
+        try:
+            statements = parse_statements(sql, dialect)
+        except Exception as exc:
+            line = parse_error_line(exc) if hasattr(exc, "line") else 1
+            result.issues.append(
+                ScanIssue(source=source, line=line, message=str(exc).splitlines()[0])
+            )
+            continue
+        for index, statement in enumerate(statements):
+            if statement is None:
+                continue
+            line = starts[index] if index < len(starts) else 1
+            try:
+                candidates = extract_candidates(
+                    statement,
+                    source=source,
+                    statement_index=index,
+                    line=line,
+                    dialect=dialect,
+                    timezone=timezone,
+                    currency=currency,
+                )
+            except Exception as exc:
+                result.issues.append(
+                    ScanIssue(
+                        source=source,
+                        line=line,
+                        message=f"抽取失败: {exc}",
+                    )
+                )
+                continue
+            for candidate in candidates:
+                key = (
+                    candidate.source,
+                    candidate.fingerprint.metric,
+                    candidate.fingerprint.expression,
+                    candidate.fingerprint.filters,
+                )
+                if key in seen:
+                    continue
+                seen.add(key)
+                result.candidates.append(candidate)
+    return result
+
+
+def matches_any(path: str, patterns: Iterable[str]) -> bool:
+    """Case-insensitive convenience matcher used by the CLI's path filters."""
+
+    normalized = path.replace(os.sep, "/")
+    return any(fnmatch.fnmatch(normalized.lower(), pattern.lower()) for pattern in patterns)

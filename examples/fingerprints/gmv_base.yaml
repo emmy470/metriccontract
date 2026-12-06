@@ -1,0 +1,14 @@
+metric: gmv_daily
+model: demo_orders
+aggregate: sum
+expression: sum(paid_amount)
+filters:
+  - "pay_status = 'PAID'"
+  - "dt >= '2020-01-01'"
+time_grain: day
+time_column: pay_date
+distinct_keys: []
+joins: []
+currency: CNY
+timezone: Asia/Shanghai
+extras: {}

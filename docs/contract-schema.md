@@ -1,0 +1,106 @@
+# metriccontract.yaml 契约 schema
+
+版本：`version: 1`
+默认文件名：`metriccontract.yaml`
+
+## 顶层字段
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `version` | `1` | 是 | 当前只接受 `1` |
+| `defaults.dialect` | string | 否 | `hive` / `doris` / `presto` / `clickhouse` / `spark` / `trino`，默认 `hive` |
+| `defaults.timezone` | string | 否 | 默认时区，写入指纹 |
+| `defaults.currency` | string | 否 | 默认币种，写入指纹 |
+| `sql_paths` | list[string] | 否 | 目录、文件或 glob（相对契约文件） |
+| `metrics` | list[metric] | 否 | 指标列表；新增项目可由 `init` 生成 |
+| `fail_on` | `breaking` / `warn` / `never` | 否 | `check` 默认退出阈值，默认 `warn` |
+
+## metric
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `name` | string | 是 | 全局唯一指标名 |
+| `description` | string | 否 | 业务解释 |
+| `source` | string | 否 | SQL 文件路径（相对契约文件）；比 `sql_paths` 更精确 |
+| `owner` | string | 否 | 负责人或团队 |
+| `tags` | list[string] | 否 | 自定义标签 |
+| `baseline` | object | 否 | 缺失表示「新增指标」，`check` 输出 `info` |
+| `severity` | object | 否 | 覆盖字段级默认等级 |
+
+## baseline
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `fingerprint` | object | 指标语义指纹 |
+| `recorded_at` | string | 登记日期，建议 `YYYY-MM-DD` |
+| `reason` | string | 为什么登记/更新基线 |
+
+## fingerprint
+
+| 字段 | 类型 | 示例 |
+|---|---|---|
+| `metric` | string | `gmv_daily` |
+| `model` | string | `demo_orders` |
+| `aggregate` | string | `sum`、`count`、`count_distinct`、`avg`、`ratio` |
+| `expression` | string | `SUM(paid_amount)` |
+| `filters` | list[string] | `pay_status = 'PAID'`、`having: SUM(x) > 10` |
+| `time_grain` | string | `day`、`week`、`month`、`year`、`rolling_30d`、`none` |
+| `time_column` | string/null | `pay_date` |
+| `distinct_keys` | list[string] | `order_id` |
+| `joins` | list[string] | `left join demo_regions ON o.region_id = r.region_id` |
+| `currency` | string/null | `CNY` |
+| `timezone` | string/null | `Asia/Shanghai` |
+| `extras` | map[string,string] | `window: rolling_30d` |
+
+## 默认严重等级
+
+| 字段 | 默认等级 |
+|---|---|
+| `filters` | `breaking` |
+| `time_grain` | `breaking` |
+| `time_column` | `breaking` |
+| `currency` | `breaking` |
+| `timezone` | `breaking` |
+| `expression` | `warn` |
+| `aggregate` | `warn` |
+| `distinct_keys` | `warn` |
+| `joins` | `warn` |
+| `model` | `warn` |
+| `extras` | `info` |
+
+## 归一化规则
+
+以下差异视为噪音，不产生指纹变化：
+
+- SQL 关键字、函数名、标识符大小写；
+- 空白、换行、括号；
+- 表别名与列限定符（过滤/表达式比较时）；
+- `IN (...)` 元素顺序；
+- `AND` / `OR` 连接项顺序；
+- 数字字面量形式（`1` / `1.0`）；
+- 数字字符串与数字字面量（`'123'` / `123`）；
+- `DATE '2020-01-01'` 与 `'2020-01-01'`；
+- `GROUP BY` 序号与对应投影表达式。
+
+以下差异会保留：
+
+- 字符串内容大小写（`'PAID'` 与 `'paid'`）；
+- 比较方向（`>` 与 `>=`）；
+- 日期窗口边界；
+- join 的表；
+- 去重键；
+- 币种、时区。
+
+## 退出码
+
+| 退出码 | 场景 |
+|---|---|
+| `0` | 无达到 `fail_on` 的变更 |
+| `1` | 存在达到 `fail_on` 的变更 |
+| `2` | 契约、YAML、SQL 解析或输入错误 |
+
+## 数据安全
+
+- examples / fixtures 必须使用合成或脱敏数据；
+- 不提交企业库名、客户名、连接串、密钥；
+- 核心检查路径不发起网络请求。

@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+import json
+import unittest
+
+from metriccontract.diff.engine import compare_fingerprints
+from metriccontract.models import CheckItem, CheckReport, MetricFingerprint
+from metriccontract.report import (
+    render_html,
+    render_json,
+    render_markdown,
+    render_text,
+    report_to_dict,
+)
+
+
+def sample_report() -> CheckReport:
+    base = MetricFingerprint(
+        metric="gmv_daily",
+        aggregate="sum",
+        expression="SUM(amount)",
+        filters=("status = 'PAID'",),
+        time_grain="day",
+    )
+    head = base.model_copy(update={"filters": ("status = 'REFUNDED'",), "time_grain": "week"})
+    diff = compare_fingerprints(base, head)
+    return CheckReport(
+        items=[
+            CheckItem(
+                metric="gmv_daily",
+                source="sql/gmv.sql",
+                status="drift",
+                diff=diff,
+            )
+        ],
+        scanned_files=1,
+    )
+
+
+class ReportTest(unittest.TestCase):
+    def test_text_report_contains_summary(self) -> None:
+        output = render_text(sample_report(), ci=True)
+        self.assertIn("metriccontract", output)
+        self.assertIn("time_grain", output)
+
+    def test_markdown_report_has_marker_and_table(self) -> None:
+        output = render_markdown(sample_report())
+        self.assertIn("<!-- metriccontract-report -->", output)
+        self.assertIn("| 指标 | 字段 |", output)
+        self.assertIn("BREAKING", output)
+
+    def test_markdown_report_escapes_pipes(self) -> None:
+        report = sample_report()
+        assert report.items[0].diff is not None
+        report.items[0].diff.changes[0].message = "a|b"
+        output = render_markdown(report)
+        self.assertIn("a\\|b", output)
+
+    def test_json_report_is_parseable(self) -> None:
+        payload = json.loads(render_json(sample_report()))
+        self.assertEqual(payload["version"], 1)
+        self.assertEqual(payload["summary"]["items"]["drift"], 1)
+
+    def test_report_to_dict_has_scan_issues(self) -> None:
+        report = sample_report()
+        self.assertEqual(report_to_dict(report)["scan_issues"], [])
+
+    def test_html_report_is_standalone(self) -> None:
+        output = render_html(sample_report())
+        self.assertIn("<!doctype html>", output)
+        self.assertIn("<style>", output)
+        self.assertNotIn("http://", output)
+        self.assertNotIn("https://", output)
+
+    def test_html_escapes_script(self) -> None:
+        report = sample_report()
+        assert report.items[0].diff is not None
+        report.items[0].diff.changes[0].message = "<script>alert(1)</script>"
+        output = render_html(report)
+        self.assertNotIn("<script>alert(1)</script>", output)
+        self.assertIn("&lt;script&gt;", output)
+
+
+if __name__ == "__main__":
+    unittest.main()

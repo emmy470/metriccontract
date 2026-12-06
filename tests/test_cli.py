@@ -1,0 +1,203 @@
+from __future__ import annotations
+
+import json
+import unittest
+
+from .helpers import remove_scratch, run_cli, scratch_dir, write
+
+GMV_SQL = """
+SELECT
+    pay_date AS stat_date,
+    SUM(paid_amount) AS gmv_daily
+FROM demo_orders
+WHERE pay_status = 'PAID'
+  AND dt >= '2020-01-01'
+GROUP BY pay_date;
+"""
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = scratch_dir("cli")
+        self.addCleanup(remove_scratch, self.root)
+        self.sql = self.root / "sql" / "gmv.sql"
+
+    def _init(self) -> None:
+        write(self.sql, GMV_SQL)
+        result = run_cli(
+            ["init", "--path", "sql", "--out", "metriccontract.yaml"],
+            cwd=self.root,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertTrue((self.root / "metriccontract.yaml").exists())
+
+    def test_help_lists_commands(self) -> None:
+        result = run_cli(["--help"], cwd=self.root)
+        self.assertEqual(result.returncode, 0)
+        for command in ("init", "check", "diff", "report"):
+            self.assertIn(command, result.stdout)
+
+    def test_init_empty_directory_has_friendly_message(self) -> None:
+        result = run_cli(["init", "--path", "."], cwd=self.root)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("未找到", result.stderr)
+        self.assertFalse((self.root / "metriccontract.yaml").exists())
+
+    def test_init_writes_candidate_contract(self) -> None:
+        self._init()
+        text = (self.root / "metriccontract.yaml").read_text(encoding="utf-8")
+        self.assertIn("gmv_daily", text)
+        self.assertIn("baseline:", text)
+
+    def test_init_refuses_to_overwrite(self) -> None:
+        self._init()
+        result = run_cli(
+            ["init", "--path", "sql", "--out", "metriccontract.yaml"],
+            cwd=self.root,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("已存在", result.stderr)
+
+    def test_init_dry_run_does_not_write(self) -> None:
+        write(self.sql, GMV_SQL)
+        result = run_cli(
+            ["init", "--path", "sql", "--out", "dry.yaml", "--dry-run"],
+            cwd=self.root,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("gmv_daily", result.stdout)
+        self.assertFalse((self.root / "dry.yaml").exists())
+
+    def test_check_passes_after_init(self) -> None:
+        self._init()
+        result = run_cli(["check"], cwd=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("未发现口径漂移", result.stdout)
+
+    def test_check_filter_change_returns_one(self) -> None:
+        self._init()
+        write(self.sql, GMV_SQL.replace("pay_status = 'PAID'", "pay_status IN ('PAID','SHIPPED')"))
+        result = run_cli(["check", "--format", "markdown"], cwd=self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("filters", result.stdout)
+        self.assertIn("BREAKING", result.stdout)
+
+    def test_check_time_grain_change_returns_one(self) -> None:
+        self._init()
+        write(
+            self.sql,
+            GMV_SQL.replace("GROUP BY pay_date", "GROUP BY date_trunc('week', pay_date)"),
+        )
+        result = run_cli(["check"], cwd=self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("time_grain", result.stdout)
+
+    def test_check_whitespace_only_change_passes(self) -> None:
+        self._init()
+        write(self.sql, GMV_SQL.replace("SUM(paid_amount)", "SUM( paid_amount )"))
+        result = run_cli(["check"], cwd=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+    def test_check_invalid_config_returns_two(self) -> None:
+        write(self.root / "metriccontract.yaml", "version: [")
+        result = run_cli(["check"], cwd=self.root)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("错误", result.stderr)
+
+    def test_check_missing_metric_returns_one(self) -> None:
+        self._init()
+        self.sql.unlink()
+        result = run_cli(["check"], cwd=self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("缺失", result.stdout)
+
+    def test_check_unregistered_metric_is_info(self) -> None:
+        self._init()
+        write(
+            self.root / "sql" / "extra.sql",
+            "SELECT SUM(order_amount) AS extra_metric FROM demo_orders",
+        )
+        result = run_cli(["check", "--format", "json"], cwd=self.root)
+        payload = json.loads(result.stdout)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(payload["summary"]["items"]["new"], 1)
+
+    def test_check_json_format(self) -> None:
+        self._init()
+        result = run_cli(["check", "--format", "json"], cwd=self.root)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["summary"]["items"]["pass"], 1)
+        self.assertEqual(payload["items"][0]["metric"], "gmv_daily")
+
+    def test_check_fail_on_breaking_ignores_warn(self) -> None:
+        self._init()
+        write(self.sql, GMV_SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        result = run_cli(["check", "--fail-on", "breaking"], cwd=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("expression", result.stdout)
+
+    def test_diff_identical_fingerprints(self) -> None:
+        base = write(
+            self.root / "base.yaml",
+            "metric: m\naggregate: sum\nexpression: sum(x)\n",
+        )
+        head = write(
+            self.root / "head.yaml",
+            "metric: m\naggregate: sum\nexpression: sum(x)\n",
+        )
+        result = run_cli(["diff", "--base", str(base), "--head", str(head)], cwd=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+    def test_diff_changed_filter_returns_one(self) -> None:
+        base = write(
+            self.root / "base.yaml",
+            'metric: m\naggregate: sum\nexpression: sum(x)\nfilters: ["a = 1"]\n',
+        )
+        head = write(
+            self.root / "head.yaml",
+            'metric: m\naggregate: sum\nexpression: sum(x)\nfilters: ["a = 1", "b = 2"]\n',
+        )
+        result = run_cli(
+            ["diff", "--base", str(base), "--head", str(head), "--format", "markdown"],
+            cwd=self.root,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("filters", result.stdout)
+        self.assertIn("BREAKING", result.stdout)
+
+    def test_report_writes_markdown(self) -> None:
+        self._init()
+        result = run_cli(
+            ["report", "--out", "reports", "--format", "md"],
+            cwd=self.root,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        target = self.root / "reports" / "metriccontract-report.md"
+        self.assertTrue(target.exists())
+        self.assertIn("metriccontract", target.read_text(encoding="utf-8"))
+
+    def test_report_writes_html_on_drift(self) -> None:
+        self._init()
+        write(self.sql, GMV_SQL.replace("pay_status = 'PAID'", "pay_status = 'REFUNDED'"))
+        result = run_cli(
+            ["report", "--out", "reports", "--format", "html"],
+            cwd=self.root,
+        )
+        self.assertEqual(result.returncode, 1)
+        target = self.root / "reports" / "metriccontract-report.html"
+        self.assertTrue(target.exists())
+        self.assertIn("<!doctype html>", target.read_text(encoding="utf-8"))
+
+    def test_check_path_override(self) -> None:
+        self._init()
+        result = run_cli(
+            ["check", "--path", str(self.sql), "--format", "json"],
+            cwd=self.root,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["summary"]["scanned_files"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

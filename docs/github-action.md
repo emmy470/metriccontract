@@ -1,0 +1,73 @@
+# GitHub Action 使用说明
+
+Action 源码：[action/action.yml](../action/action.yml)
+
+## 最小接入
+
+```yaml
+name: metriccontract
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  metric-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: emmy470/metriccontract/action@main
+        with:
+          config: metriccontract.yaml
+          comment: true
+          fail_on: breaking
+```
+
+## 输入
+
+| 输入 | 默认值 | 说明 |
+|---|---|---|
+| `config` | `metriccontract.yaml` | 契约文件路径 |
+| `path` | 空 | 覆盖扫描路径；为空时使用契约 `sql_paths` / `source` |
+| `fail_on` | `breaking` | `breaking` / `warn` / `never` |
+| `comment` | `true` | 是否创建/更新 PR 评论 |
+| `python_version` | `3.11` | Python 版本 |
+
+## 输出
+
+| 输出 | 说明 |
+|---|---|
+| `exit-code` | `metriccontract check` 的退出码 |
+| `report-path` | Markdown 报告路径 |
+
+## 评论行为
+
+报告包含隐藏 marker：
+
+```html
+<!-- metriccontract-report -->
+```
+
+Action 会查找当前 PR 中带 marker 的评论：
+
+- 找到则 `PATCH` 更新；
+- 未找到则 `POST` 新建；
+- 网络失败不会覆盖检查结果，只输出警告；
+- 连续 push 不会堆叠多条评论。
+
+## 安全注意
+
+1. 拉取请求来自 fork 时，默认 `GITHUB_TOKEN` 可能没有写评论权限；此时建议 `comment: false`，只保留 Step Summary。
+2. 核心检查不执行 SQL、不连库、不读取密钥。
+3. 不要把真实数据或连接串写入 `examples/`。
+
+## 本地验证 Action 逻辑
+
+```bash
+PYTHONPATH=src python -m metriccontract check \
+  --config examples/demo-warehouse/metriccontract.yaml \
+  --format markdown --ci
+```
