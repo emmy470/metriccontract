@@ -1,0 +1,20 @@
+name: action-self-test
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  metriccontract-action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./action
+        with:
+          config: examples/demo-warehouse/metriccontract.yaml
+          comment: true
+          fail_on: breaking
