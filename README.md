@@ -378,4 +378,4 @@ dbt tests 验证数据质量；`metriccontract` 验证「指标定义本身是�
 
 ## 作者与致谢
 
-- **作者**：emmy470（GitHub：https://github.com/emmy470）｜ KingSleyF（Gitee：https://gitee.com/KingSleyF）
+- **作者**：GitHub：https://github.com/emmy470 ｜  Gitee：https://gitee.com/KingSleyF
