@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import Any, Literal
 
@@ -35,6 +37,21 @@ class DefaultsConfig(BaseModel):
     dialect: str = "hive"
     timezone: str | None = None
     currency: str | None = None
+
+
+class ExclusionsConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    paths: list[str] = Field(default_factory=list)
+    metrics: list[str] = Field(default_factory=list)
+
+    @field_validator("paths", "metrics")
+    @classmethod
+    def _patterns_not_blank(cls, values: list[str]) -> list[str]:
+        cleaned = [value.strip() for value in values]
+        if any(not value for value in cleaned):
+            raise ValueError("排除规则不能为空")
+        return cleaned
 
 
 class BaselineConfig(BaseModel):
@@ -73,6 +90,7 @@ class ContractConfig(BaseModel):
     sql_paths: list[str] = Field(default_factory=list)
     metrics: list[MetricConfig] = Field(default_factory=list)
     fail_on: Literal["breaking", "warn", "never"] = "warn"
+    exclude: ExclusionsConfig | None = None
 
     def metric(self, name: str) -> MetricConfig | None:
         for item in self.metrics:
@@ -213,7 +231,18 @@ def load_fingerprint_document(path: str | Path) -> list[MetricFingerprint]:
 def write_contract_file(path: str | Path, contract: ContractConfig) -> None:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(dump_contract(contract), encoding="utf-8")
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=f".{target.name}.",
+        suffix=".tmp",
+        dir=target.parent,
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(dump_contract(contract))
+        os.replace(temporary, target)
+    except Exception:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def resolve_path(base_dir: Path, value: str | Path) -> Path:

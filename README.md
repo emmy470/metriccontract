@@ -95,14 +95,14 @@ pipx install "git+https://github.com/emmy470/metriccontract.git"
 
 Windows 10/11 x64 可直接下载单文件程序，无需安装 Python：
 
-- [下载 metriccontract-0.2.0-windows-x86_64.exe](https://github.com/emmy470/metriccontract/releases/download/v0.2.0/metriccontract-0.2.0-windows-x86_64.exe)
-- 文件大小：20.27 MiB（21,259,467 字节）
-- SHA256：`b81b7ffda81b1ae2a28d3635e3c21d5a111c36be81f9a6feebce2065e3895fc4`
+- [下载 metriccontract-0.2.1-windows-x86_64.exe](https://github.com/emmy470/metriccontract/releases/download/v0.2.1/metriccontract-0.2.1-windows-x86_64.exe)
+- 文件大小：20.29 MiB（21,271,151 字节）
+- SHA256：`a87c00e556b063c378de33952ed58e1128e482868cff667b72648f6b9310cc37`
 
 ```powershell
-Get-FileHash .\metriccontract-0.2.0-windows-x86_64.exe -Algorithm SHA256
-.\metriccontract-0.2.0-windows-x86_64.exe --version
-.\metriccontract-0.2.0-windows-x86_64.exe check --config metriccontract.yaml
+Get-FileHash .\metriccontract-0.2.1-windows-x86_64.exe -Algorithm SHA256
+.\metriccontract-0.2.1-windows-x86_64.exe --version
+.\metriccontract-0.2.1-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
 该文件为未签名的 PyInstaller 单文件程序；如 Windows SmartScreen 提示未知发布者，请先核对 SHA256 再运行。
@@ -110,6 +110,10 @@ Get-FileHash .\metriccontract-0.2.0-windows-x86_64.exe -Algorithm SHA256
 ### 0.2.0 升级提示
 
 窗口函数与 CTE/子查询指标的指纹格式或语义上下文已修正；从 0.1.0 升级后，请重新生成或人工更新这些指标的 baseline。
+
+### 0.2.1 升级提示
+
+新增 `accept`、`exclude` 与 `--changed`，不改变已有指纹格式，因此从 0.2.0 升级无需重建 baseline。
 
 ### 从源码开发
 
@@ -136,6 +140,7 @@ PYTHONPATH=src python -m unittest discover -s tests -t .
 |---|---|---|
 | `metriccontract init` | 扫描 SQL，生成候选契约与基线 | 首次接入 |
 | `metriccontract check` | 当前 SQL 对比契约基线 | PR 门禁 / 本地自查 |
+| `metriccontract accept` | 复核后把当前指纹写回基线 | 有意口径变更 |
 | `metriccontract diff` | 对比两份指纹 YAML/JSON | 跨分支、跨环境比较 |
 | `metriccontract report` | 生成 Markdown / 独立 HTML 报告 | 周报、审计、PR 附件 |
 
@@ -163,6 +168,18 @@ metriccontract check \
 
 输出格式：`text` / `json` / `markdown`。
 
+只检查本次 Git 变更涉及的 SQL：
+
+```bash
+# 工作区相对 HEAD 的改动
+metriccontract check --changed
+
+# CI / PR：与目标分支比较
+metriccontract check --changed --base-ref origin/main
+```
+
+`--base-ref` 必须与 `--changed` 一起使用。删除的 SQL 文件仍会参与判断，对应指标会报告为 `missing`；本次没有 SQL 变更时扫描 0 个文件并正常通过。
+
 退出码：
 
 | 退出码 | 含义 |
@@ -170,6 +187,32 @@ metriccontract check \
 | `0` | 无 warn/breaking 漂移（取决于 `--fail-on`） |
 | `1` | 存在达到阈值的漂移 |
 | `2` | 契约、YAML、SQL 解析或配置错误 |
+
+### `accept`
+
+人工复核 SQL 变更后，把当前语义指纹写回契约基线：
+
+```bash
+# 先预览，不写文件
+metriccontract accept \
+  --config metriccontract.yaml \
+  --reason "已复核支付状态口径调整" \
+  --dry-run
+
+# 只接受本次变更涉及、且匹配 gmv_* 的指标
+metriccontract accept --changed --metric "gmv_*" \
+  --reason "已复核 GMV 金额字段调整"
+```
+
+安全行为：
+
+- 只更新契约中已登记的指标；SQL 里出现但契约未登记的新指标不会被自动加入。
+- SQL 缺失时保留原基线，不删除指标。
+- 任一扫描文件存在解析错误时整体拒绝写回。
+- 写回使用同目录临时文件 + 原子替换，避免中途失败留下半个 YAML。
+- 会按规范格式重写整个契约，提交前应检查 diff；`reason` 必须写明业务原因。
+
+推荐流程是 `check` 看到漂移 → 人工确认 SQL 变更 → `accept --reason ...` → 再跑一次 `check` → 提交 PR。
 
 ### `diff`
 
@@ -207,6 +250,12 @@ sql_paths:
   - "dwd/**/*.sql"
   - "ads/**/*.sql"
 
+exclude:
+  paths:
+    - "legacy/**"
+  metrics:
+    - "debug_*"
+
 metrics:
   - name: gmv_daily
     description: "已支付订单金额（不含退款）"
@@ -234,6 +283,8 @@ metrics:
 
 fail_on: warn
 ```
+
+`exclude.paths` 支持目录前缀和 glob，按契约文件所在目录解析；`exclude.metrics` 支持指标名 glob。匹配大小写不敏感。被排除的指标不参与漂移、新增、缺失判定，也不会被 `accept` 写回；报告摘要会显示排除数量。
 
 ### 指纹字段
 
@@ -285,11 +336,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: emmy470/metriccontract/action@main
+      - uses: emmy470/metriccontract/action@v0.2.1
         with:
           config: metriccontract.yaml
           comment: true
           fail_on: breaking
+```
+
+只检查 PR 变更 SQL 时，必须获取完整历史并传入 base SHA：
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+    with:
+      fetch-depth: 0
+  - uses: emmy470/metriccontract/action@v0.2.1
+    with:
+      changed: true
+      base_ref: ${{ github.event.pull_request.base.sha }}
 ```
 
 Action 会：
@@ -331,7 +395,7 @@ metriccontract report \
 | DataHub / OpenLineage | 表级血缘、平台治理 | 需要部署与服务栈；不是「口径语义 diff」 |
 | sqlfluff 等 SQL lint | 语法、风格、规范 | 不理解聚合、过滤条件、时间窗口的业务语义 |
 | 人工 review | 灵活 | 慢、漏、不可追溯、无稳定退出码 |
-| `metriccontract` | 原始 SQL 口径指纹 + 语义 diff + PR 门禁 | v0.1 不连库、不做血缘图、不做自动修复 |
+| `metriccontract` | 原始 SQL 口径指纹 + 语义 diff + PR 门禁 | 当前版本不连库、不做血缘图、不做自动修复 |
 
 ---
 
@@ -347,7 +411,7 @@ metriccontract report \
 
 **Q3：支持哪些方言？**
 
-v0.1 覆盖 `hive`、`doris`、`presto`、`clickhouse`，并额外接受 `spark` / `trino`。见 [docs/dialect-notes.md](docs/dialect-notes.md)。
+当前版本覆盖 `hive`、`doris`、`presto`、`clickhouse`，并额外接受 `spark` / `trino`。见 [docs/dialect-notes.md](docs/dialect-notes.md)。
 
 **Q4：SQL 解析失败怎么办？**
 
@@ -355,7 +419,7 @@ v0.1 覆盖 `hive`、`doris`、`presto`、`clickhouse`，并额外接受 `spark`
 
 **Q5：为什么 `init` 不直接改我的 SQL？**
 
-口径识别是半自动的。v0.1 只生成候选，名称、描述、owner、严重等级需要人确认，避免工具替你定义业务。
+口径识别是半自动的。`init` 只生成候选，名称、描述、owner、严重等级需要人确认，避免工具替你定义业务。
 
 **Q6：别名、空格、大小写变化会报错吗？**
 
@@ -367,7 +431,7 @@ v0.1 覆盖 `hive`、`doris`、`presto`、`clickhouse`，并额外接受 `spark`
 
 **Q8：怎么接受一次有意的口径变更？**
 
-更新 `metriccontract.yaml` 中对应的 `baseline.fingerprint`，在 `baseline.reason` 写明原因，再提交 PR。当前版本暂不提供自动写回命令，避免误改基线。
+先确认 SQL 变更是业务需要的，再运行 `metriccontract accept --reason "变更原因"`。建议先用 `--dry-run` 预览，并可配合 `--metric` / `--changed` 缩小范围。命令只改写契约中已有指标，不删除缺失指标，不自动登记新指标；提交前仍需 review YAML diff。
 
 **Q9：和 dbt tests 有什么区别？**
 
@@ -381,9 +445,9 @@ dbt tests 验证数据质量；`metriccontract` 验证「指标定义本身是�
 
 ## Roadmap
 
-- **v0.2.0**：语义正确性加固（CTE/子查询、窗口函数、滚动窗口）。
-- **v0.2.1**：基线自动接受、排除规则、仅检查变更文件。
-- **v0.3.0**：单程序可视化、文件导入、可视化 diff 与确认更新基线。
+- **v0.2.0**：已完成，语义正确性加固（CTE/子查询、窗口函数、滚动窗口）。
+- **v0.2.1**：已完成，基线自动接受、排除规则、仅检查变更文件。
+- **v0.3.0**：下一阶段，单程序可视化、文件导入、可视化 diff 与确认更新基线。
 - **v0.3.1**：SARIF / JUnit、GitLab CI / pre-commit。
 - **v1.0 候选**：CSV/Parquet 导出与仓库口径对比，连接「SQL 口径」与「结果口径」。
 

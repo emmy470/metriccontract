@@ -18,3 +18,33 @@ jobs:
           config: examples/demo-warehouse/metriccontract.yaml
           comment: true
           fail_on: breaking
+
+  metriccontract-action-changed:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./action
+        with:
+          config: examples/demo-warehouse/metriccontract.yaml
+          comment: false
+          fail_on: breaking
+          changed: true
+          base_ref: ${{ github.event.pull_request.base.sha }}
+      - name: Missing base_ref is rejected
+        id: missing_base_ref
+        continue-on-error: true
+        uses: ./action
+        with:
+          config: examples/demo-warehouse/metriccontract.yaml
+          comment: false
+          fail_on: breaking
+          changed: true
+      - name: Assert incremental input guard
+        if: steps.missing_base_ref.outcome != 'failure'
+        shell: bash
+        run: |
+          echo "::error::changed=true without base_ref must fail."
+          exit 1

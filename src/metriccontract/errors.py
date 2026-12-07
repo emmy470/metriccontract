@@ -20,5 +20,9 @@ class ScanError(MetricContractError):
     """SQL paths cannot be scanned or contain no usable statements."""
 
 
+class ChangeError(MetricContractError):
+    """Git changed-file discovery failed or is not available."""
+
+
 class DiffError(MetricContractError):
     """Fingerprint documents cannot be loaded or compared."""

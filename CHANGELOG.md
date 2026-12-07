@@ -2,6 +2,43 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.2.1] - 2026-12-07
+
+### Added
+
+- Add `metriccontract accept` to write reviewed SQL fingerprints back to
+  existing contract metrics, with `--metric`, `--changed`, `--reason`, and
+  `--dry-run` controls.
+- Add `exclude.paths` and `exclude.metrics` contract rules. Excluded metrics do
+  not participate in drift, new-metric, or missing-metric decisions.
+- Add `--changed` incremental checks to `check`, `report`, and `accept`.
+  `--base-ref` compares against a specific Git ref and deleted SQL files still
+  produce missing-metric results.
+- Add `changed` and `base_ref` inputs to the composite GitHub Action. Incremental
+  mode fails explicitly when `base_ref` is missing instead of silently scanning
+  zero files.
+
+### Changed
+
+- Contract updates now use an atomic temporary-file replacement.
+- `accept` refuses to write when any scanned SQL file has a parse error, never
+  deletes missing baselines, and never auto-registers metrics absent from the
+  contract.
+- Extend report summaries and JSON output with excluded-metric counts.
+
+### Tests
+
+- 242 tests pass; total coverage is 89% with an enforced 86% threshold.
+
+### Upgrade
+
+- No fingerprint format change. Existing 0.2.0 baselines remain valid.
+
+### Artifacts
+
+- PyPI package `metriccontract 0.2.1`.
+- Windows x86_64 single-file executable attached to the v0.2.1 GitHub Release.
+
 ## [0.2.0] - 2026-12-07
 
 ### Changed

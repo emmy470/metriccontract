@@ -50,9 +50,10 @@ def change_rows(report: CheckReport) -> list[dict[str, str]]:
 def summary_line(report: CheckReport) -> str:
     counts = report.counts()
     changes = report.change_counts
+    excluded = f" · 排除 {len(report.excluded_metrics)}" if report.excluded_metrics else ""
     return (
         f"通过 {counts['pass']} · 漂移 {counts['drift']} · 新增 {counts['new']} · "
-        f"缺失 {counts['missing']} · 错误 {counts['error']}；"
+        f"缺失 {counts['missing']} · 错误 {counts['error']}{excluded}；"
         f"变更 breaking={changes['breaking']} warn={changes['warn']} info={changes['info']}"
     )
 

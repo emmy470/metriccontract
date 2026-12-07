@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import glob
 import os
@@ -51,10 +52,40 @@ def _is_ignored(path: Path, root: Path) -> bool:
     return any(part in _IGNORED_DIRS for part in relative.parts)
 
 
+def path_matches_patterns(
+    path: str | Path,
+    patterns: Iterable[str],
+    *,
+    root: str | Path | None = None,
+) -> bool:
+    """Match a path against shorthand, glob, or directory-prefix exclusions."""
+
+    value = Path(path)
+    normalized = value.as_posix()
+    candidates = [normalized]
+    if root is not None:
+        with contextlib.suppress(ValueError):
+            candidates.append(value.relative_to(Path(root).resolve()).as_posix())
+    for pattern in patterns:
+        needle = str(pattern).replace(os.sep, "/").strip().strip("/")
+        if not needle:
+            continue
+        if any(fnmatch.fnmatch(candidate.lower(), needle.lower()) for candidate in candidates):
+            return True
+        if not any(char in needle for char in "*?[]") and any(
+            candidate.lower() == needle.lower()
+            or candidate.lower().startswith(needle.lower() + "/")
+            for candidate in candidates
+        ):
+            return True
+    return False
+
+
 def expand_sql_paths(
     paths: Iterable[str | Path] | None,
     *,
     base_dir: str | Path | None = None,
+    exclude_paths: Iterable[str] = (),
 ) -> list[Path]:
     """Expand files, directories, and glob patterns into sorted SQL paths."""
 
@@ -81,7 +112,10 @@ def expand_sql_paths(
     return sorted(
         path.resolve()
         for path in found
-        if path.is_file() and path.suffix.lower() == ".sql" and not _is_ignored(path, root)
+        if path.is_file()
+        and path.suffix.lower() == ".sql"
+        and not _is_ignored(path, root)
+        and not path_matches_patterns(path, exclude_paths, root=root)
     )
 
 
@@ -106,6 +140,7 @@ def scan_paths(
     paths: Iterable[str | Path] | None,
     *,
     base_dir: str | Path | None = None,
+    exclude_paths: Iterable[str] = (),
     dialect: str = "hive",
     timezone: str | None = None,
     currency: str | None = None,
@@ -114,7 +149,7 @@ def scan_paths(
 
     root = Path(base_dir or Path.cwd()).resolve()
     dialect = validate_dialect(dialect)
-    files = expand_sql_paths(paths, base_dir=root)
+    files = expand_sql_paths(paths, base_dir=root, exclude_paths=exclude_paths)
     if not files:
         raise ScanError(f"没有找到 .sql 文件: {', '.join(str(item) for item in (paths or [root]))}")
 

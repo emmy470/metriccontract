@@ -19,6 +19,14 @@ inputs:
     description: "Create or update a PR comment"
     required: false
     default: "true"
+  changed:
+    description: "Only check SQL files changed in this Git diff"
+    required: false
+    default: "false"
+  base_ref:
+    description: "Required when changed=true; use the PR base SHA with fetch-depth: 0"
+    required: false
+    default: ""
   python_version:
     description: "Python version used by this action"
     required: false
@@ -35,6 +43,14 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Validate incremental inputs
+      if: ${{ inputs.changed == 'true' && inputs.base_ref == '' }}
+      shell: bash
+      run: |
+        echo "::error title=metriccontract inputs::changed=true requires base_ref."
+        echo "Check out with fetch-depth: 0 and pass the PR base SHA as base_ref." >&2
+        exit 1
+
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
@@ -53,11 +69,19 @@ runs:
         INPUT_CONFIG: ${{ inputs.config }}
         INPUT_PATH: ${{ inputs.path }}
         INPUT_FAIL_ON: ${{ inputs.fail_on }}
+        INPUT_CHANGED: ${{ inputs.changed }}
+        INPUT_BASE_REF: ${{ inputs.base_ref }}
       run: |
         set +e
         EXTRA=()
         if [ -n "$INPUT_PATH" ]; then
           EXTRA+=(--path "$INPUT_PATH")
+        fi
+        if [ "$INPUT_CHANGED" = "true" ]; then
+          EXTRA+=(--changed)
+          if [ -n "$INPUT_BASE_REF" ]; then
+            EXTRA+=(--base-ref "$INPUT_BASE_REF")
+          fi
         fi
         metriccontract check \
           --config "$INPUT_CONFIG" \

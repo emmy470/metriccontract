@@ -107,6 +107,32 @@ class ConfigTest(unittest.TestCase):
             load_contract(path)
         self.assertIn("unknown_field", str(caught.exception))
 
+    def test_exclusion_patterns_are_loaded_and_trimmed(self) -> None:
+        path = write(
+            self.root / "exclude.yaml",
+            VALID
+            + """
+exclude:
+  paths:
+    - " legacy/** "
+  metrics:
+    - " debug_* "
+""",
+        )
+        contract = load_contract(path)
+        assert contract.exclude is not None
+        self.assertEqual(contract.exclude.paths, ["legacy/**"])
+        self.assertEqual(contract.exclude.metrics, ["debug_*"])
+
+    def test_blank_exclusion_pattern_is_rejected(self) -> None:
+        path = write(
+            self.root / "blank-exclude.yaml",
+            VALID + '\nexclude:\n  metrics:\n    - "  "\n',
+        )
+        with self.assertRaises(ConfigError) as caught:
+            load_contract(path)
+        self.assertIn("排除规则", str(caught.exception))
+
     def test_missing_file_is_config_error(self) -> None:
         with self.assertRaises(ConfigError):
             load_contract(self.root / "missing.yaml")

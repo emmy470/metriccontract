@@ -61,6 +61,14 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(payload["version"], 1)
         self.assertEqual(payload["summary"]["items"]["drift"], 1)
 
+    def test_excluded_metrics_are_visible_in_summary(self) -> None:
+        report = sample_report()
+        report.excluded_metrics = ["legacy_metric"]
+        payload = json.loads(render_json(report))
+        self.assertEqual(payload["summary"]["excluded"], 1)
+        self.assertEqual(payload["excluded_metrics"], ["legacy_metric"])
+        self.assertIn("排除 1", render_markdown(report))
+
     def test_report_to_dict_has_scan_issues(self) -> None:
         report = sample_report()
         self.assertEqual(report_to_dict(report)["scan_issues"], [])

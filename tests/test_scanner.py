@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 from metriccontract.errors import ScanError
-from metriccontract.extract.scanner import expand_sql_paths, scan_paths
+from metriccontract.extract.scanner import expand_sql_paths, path_matches_patterns, scan_paths
 
 from .helpers import remove_scratch, scratch_dir, write
 
@@ -82,6 +82,27 @@ class ScannerTest(unittest.TestCase):
         write(self.root / "sql" / "a.sql", "SELECT SUM(x) AS s FROM t")
         paths = expand_sql_paths([self.root], base_dir=self.root)
         self.assertEqual([path.name for path in paths], ["a.sql"])
+
+    def test_excluded_directories_are_not_scanned(self) -> None:
+        write(self.root / "legacy" / "old.sql", "SELECT SUM(x) AS old FROM t")
+        write(self.root / "sql" / "current.sql", "SELECT SUM(x) AS current FROM t")
+        result = scan_paths(
+            [self.root],
+            base_dir=self.root,
+            exclude_paths=["legacy/"],
+        )
+        self.assertEqual(result.files_scanned, 1)
+        self.assertEqual(result.candidates[0].fingerprint.metric, "current")
+
+    def test_path_pattern_matching_is_case_insensitive(self) -> None:
+        path = self.root / "Legacy" / "Old.sql"
+        self.assertTrue(
+            path_matches_patterns(
+                path,
+                ["legacy/*.sql"],
+                root=self.root,
+            )
+        )
 
     def test_source_is_relative_to_base(self) -> None:
         write(self.root / "sql" / "a.sql", "SELECT SUM(x) AS s FROM t")

@@ -1,15 +1,28 @@
 from __future__ import annotations
 
+import os
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from metriccontract.checker import (
+    accept_baselines,
     build_init_contract,
     check_contract,
     init_from_path,
 )
+from metriccontract.config import ContractConfig, load_contract, write_contract_file
+from metriccontract.errors import ChangeError, ScanError
 from metriccontract.extract.scanner import scan_paths
 
-from .helpers import remove_scratch, scratch_dir, write
+from .helpers import (
+    clean_git_environment,
+    commit_all,
+    init_git_repo,
+    remove_scratch,
+    scratch_dir,
+    write,
+)
 
 SQL = """
 SELECT
@@ -25,6 +38,9 @@ class CheckerTest(unittest.TestCase):
     def setUp(self) -> None:
         self.root = scratch_dir("checker")
         self.addCleanup(remove_scratch, self.root)
+        context = clean_git_environment()
+        context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
         self.sql = write(self.root / "sql" / "gmv.sql", SQL)
 
     def _contract(self, *, sql_paths: str = '  - "sql/**/*.sql"') -> str:
@@ -95,6 +111,59 @@ metrics:
         self.assertTrue(report.scan_issues)
         self.assertEqual(report.counts()["missing"], 1)
 
+    def test_metric_without_baseline_is_new(self) -> None:
+        text = """
+version: 1
+sql_paths:
+  - "sql/**/*.sql"
+metrics:
+  - name: gmv_daily
+    source: sql/gmv.sql
+"""
+        path = write(self.root / "metriccontract.yaml", text)
+        report = check_contract(path)
+        self.assertEqual(report.counts()["new"], 1)
+        self.assertIsNotNone(report.items[0].diff)
+
+    def test_excluded_metric_is_skipped_and_reported(self) -> None:
+        path = write(
+            self.root / "metriccontract.yaml",
+            self._contract() + '\nexclude:\n  metrics:\n    - "gmv_*"\n',
+        )
+        report = check_contract(path)
+        self.assertEqual(report.counts()["pass"], 0)
+        self.assertEqual(report.excluded_metrics, ["gmv_daily"])
+
+    def test_excluded_path_does_not_report_missing_metric(self) -> None:
+        legacy = write(self.root / "legacy" / "gmv.sql", SQL)
+        self.sql.unlink()
+        text = self._contract(sql_paths='  - "legacy/**/*.sql"').replace(
+            "source: sql/gmv.sql",
+            "source: legacy/gmv.sql",
+        )
+        path = write(
+            self.root / "metriccontract.yaml",
+            text + '\nexclude:\n  paths:\n    - "legacy/"\n',
+        )
+        report = check_contract(path)
+        self.assertEqual(report.counts()["missing"], 0)
+        self.assertEqual(report.excluded_metrics, ["gmv_daily"])
+        self.assertFalse(report.has_error)
+        self.assertTrue(legacy.exists())
+
+    def test_excluded_unregistered_metric_is_not_new(self) -> None:
+        write(
+            self.root / "sql" / "debug.sql",
+            "SELECT SUM(debug_value) AS debug_metric FROM demo_orders",
+        )
+        path = write(
+            self.root / "metriccontract.yaml",
+            self._contract() + '\nexclude:\n  metrics:\n    - "debug_*"\n',
+        )
+        report = check_contract(path)
+        self.assertEqual(report.counts()["new"], 0)
+        self.assertIn("debug_metric", report.excluded_metrics)
+
     def test_baseline_metric_name_is_replaced_by_contract_name(self) -> None:
         text = self._contract().replace(
             "      fingerprint:\n",
@@ -137,6 +206,159 @@ metrics:
             output_path=self.root / "single.yaml",
         )
         self.assertEqual(file_contract.sql_paths, ["sql/gmv.sql"])
+
+    def test_accept_updates_baseline_and_check_passes(self) -> None:
+        path = write(self.root / "metriccontract.yaml", self._contract())
+        write(self.sql, SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        result = accept_baselines(path, reason="已复核金额字段调整")
+        self.assertEqual(result.updated, ["gmv_daily"])
+        self.assertTrue(result.written)
+        contract = load_contract(path)
+        baseline = contract.metric("gmv_daily").baseline  # type: ignore[union-attr]
+        assert baseline is not None
+        self.assertEqual(baseline.reason, "已复核金额字段调整")
+        self.assertIn("SUM(order_amount)", baseline.fingerprint.expression)
+        self.assertEqual(check_contract(path).counts()["pass"], 1)
+
+    def test_accept_adds_missing_baseline(self) -> None:
+        text = """
+version: 1
+sql_paths:
+  - "sql/**/*.sql"
+metrics:
+  - name: gmv_daily
+    source: sql/gmv.sql
+"""
+        path = write(self.root / "metriccontract.yaml", text)
+        result = accept_baselines(path, reason="首次登记")
+        self.assertEqual(result.added, ["gmv_daily"])
+        self.assertTrue(result.written)
+        self.assertEqual(check_contract(path).counts()["pass"], 1)
+
+    def test_accept_dry_run_does_not_write(self) -> None:
+        path = write(self.root / "metriccontract.yaml", self._contract())
+        write(self.sql, SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        before = path.read_text(encoding="utf-8")
+        result = accept_baselines(path, reason="preview", dry_run=True)
+        self.assertEqual(result.updated, ["gmv_daily"])
+        self.assertFalse(result.written)
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
+
+    def test_accept_missing_metric_is_not_deleted(self) -> None:
+        path = write(self.root / "metriccontract.yaml", self._contract())
+        self.sql.unlink()
+        result = accept_baselines(path)
+        self.assertEqual(result.skipped_missing, ["gmv_daily"])
+        self.assertFalse(result.written)
+        self.assertIsNotNone(load_contract(path).metric("gmv_daily"))
+
+    def test_accept_excluded_metric_is_not_written(self) -> None:
+        path = write(
+            self.root / "metriccontract.yaml",
+            self._contract() + '\nexclude:\n  metrics:\n    - "gmv_*"\n',
+        )
+        write(self.sql, SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        result = accept_baselines(path)
+        self.assertEqual(result.excluded, ["gmv_daily"])
+        self.assertFalse(result.written)
+
+    def test_accept_parse_error_aborts_without_writing(self) -> None:
+        path = write(self.root / "metriccontract.yaml", self._contract())
+        write(self.sql, "SELECT SUM(\nFROM t")
+        before = path.read_text(encoding="utf-8")
+        with self.assertRaises(ScanError):
+            accept_baselines(path)
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
+
+    def _two_metric_git_contract(self) -> tuple[Path, ContractConfig]:
+        write(
+            self.root / "sql" / "refund.sql",
+            "SELECT SUM(refund_amount) AS refund_daily FROM demo_orders",
+        )
+        config = self.root / "metriccontract.yaml"
+        contract, _ = init_from_path(
+            self.root / "sql",
+            dialect="hive",
+            output_path=config,
+        )
+        write_contract_file(config, contract)
+        init_git_repo(self.root)
+        commit_all(self.root)
+        return config, contract
+
+    def test_changed_only_scans_only_modified_sql(self) -> None:
+        config, _ = self._two_metric_git_contract()
+        write(self.sql, SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        report = check_contract(config, changed_only=True)
+        self.assertEqual(report.scanned_files, 1)
+        self.assertEqual(report.counts()["drift"], 1)
+        self.assertEqual(report.counts()["missing"], 0)
+        self.assertEqual(report.items[0].metric, "gmv_daily")
+
+    def test_changed_only_detects_deleted_metric_source(self) -> None:
+        config, _ = self._two_metric_git_contract()
+        self.sql.unlink()
+        report = check_contract(config, changed_only=True)
+        self.assertEqual(report.scanned_files, 0)
+        self.assertEqual(report.counts()["missing"], 1)
+        self.assertEqual(
+            next(item.metric for item in report.items if item.status == "missing"),
+            "gmv_daily",
+        )
+
+    def test_changed_only_without_changed_sql_is_empty(self) -> None:
+        config, _ = self._two_metric_git_contract()
+        write(self.root / "README.md", "docs only")
+        report = check_contract(config, changed_only=True)
+        self.assertEqual(report.scanned_files, 0)
+        self.assertEqual(report.items, [])
+
+    def test_changed_only_accept_updates_only_changed_metric(self) -> None:
+        config, _ = self._two_metric_git_contract()
+        write(self.sql, SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        result = accept_baselines(config, changed_only=True, reason="只接受本次变更")
+        self.assertEqual(result.updated, ["gmv_daily"])
+        self.assertEqual(result.skipped_out_of_scope, 1)
+        self.assertTrue(result.written)
+        self.assertEqual(check_contract(config).counts()["pass"], 2)
+
+    def test_changed_only_metric_without_source_uses_candidate_name(self) -> None:
+        config = write(
+            self.root / "metriccontract.yaml",
+            self._contract().replace("    source: sql/gmv.sql\n", ""),
+        )
+        init_git_repo(self.root)
+        commit_all(self.root)
+        write(self.sql, SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        report = check_contract(config, changed_only=True)
+        self.assertEqual(report.counts()["drift"], 1)
+        self.assertEqual(report.items[0].metric, "gmv_daily")
+
+    def test_changed_only_outside_git_is_config_error(self) -> None:
+        path = write(self.root / "metriccontract.yaml", self._contract())
+        with (
+            mock.patch.dict(
+                os.environ,
+                {"GIT_CEILING_DIRECTORIES": str(self.root.parent.resolve())},
+            ),
+            self.assertRaises(ChangeError),
+        ):
+            check_contract(path, changed_only=True)
+
+    def test_accept_metric_filter_updates_only_selected(self) -> None:
+        config, _ = self._two_metric_git_contract()
+        write(self.sql, SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        write(
+            self.root / "sql" / "refund.sql",
+            "SELECT SUM(refund_fee) AS refund_daily FROM demo_orders",
+        )
+        result = accept_baselines(config, metric_patterns=["gmv_daily"])
+        self.assertEqual(result.updated, ["gmv_daily"])
+        report = check_contract(config)
+        self.assertEqual(report.counts()["drift"], 1)
+        by_metric = {item.metric: item for item in report.items}
+        self.assertEqual(by_metric["gmv_daily"].status, "pass")
+        self.assertEqual(by_metric["refund_daily"].status, "drift")
 
 
 if __name__ == "__main__":

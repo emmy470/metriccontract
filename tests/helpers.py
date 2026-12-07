@@ -7,11 +7,13 @@ scratch root created with normal directory permissions.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
 import sys
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +36,55 @@ def write(path: Path, text: str, encoding: str = "utf-8") -> Path:
     return path
 
 
+@contextlib.contextmanager
+def clean_git_environment() -> Iterator[None]:
+    names = [
+        "GIT_CONFIG_COUNT",
+        *[name for name in os.environ if name.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))],
+    ]
+    saved = {name: os.environ.pop(name) for name in names if name in os.environ}
+    try:
+        yield
+    finally:
+        os.environ.update(saved)
+
+
+def _clean_git_env(env: dict[str, str]) -> dict[str, str]:
+    return {
+        key: value
+        for key, value in env.items()
+        if key != "GIT_CONFIG_COUNT"
+        and not key.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
+    }
+
+
+def run_git(args: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
+    completed = subprocess.run(
+        ["git", "-C", str(cwd), *args],
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+        check=False,
+        env=_clean_git_env(os.environ.copy()),
+    )
+    if completed.returncode != 0:
+        raise AssertionError(completed.stderr or completed.stdout)
+    return completed
+
+
+def init_git_repo(path: Path) -> None:
+    run_git(["init"], cwd=path)
+    run_git(["config", "user.email", "metriccontract-tests@example.com"], cwd=path)
+    run_git(["config", "user.name", "metriccontract tests"], cwd=path)
+    run_git(["config", "core.autocrlf", "false"], cwd=path)
+
+
+def commit_all(path: Path, message: str = "test snapshot") -> None:
+    run_git(["add", "-A"], cwd=path)
+    run_git(["commit", "-m", message], cwd=path)
+
+
 def _absolute_pythonpath(value: str) -> str:
     entries: list[str] = []
     for item in value.split(os.pathsep):
@@ -52,6 +103,7 @@ def run_cli(
     cwd: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
+    env = _clean_git_env(env)
     existing = env.get("PYTHONPATH")
     env["PYTHONPATH"] = str(SRC) + (os.pathsep + _absolute_pythonpath(existing) if existing else "")
     env["PYTHONIOENCODING"] = "utf-8"

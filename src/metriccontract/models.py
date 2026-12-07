@@ -186,6 +186,7 @@ class CheckReport(BaseModel):
     items: list[CheckItem] = Field(default_factory=list)
     scan_issues: list[ScanIssue] = Field(default_factory=list)
     scanned_files: int = 0
+    excluded_metrics: list[str] = Field(default_factory=list)
     fail_on: Literal["breaking", "warn", "never"] = "warn"
 
     def counts(self) -> dict[str, int]:

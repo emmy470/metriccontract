@@ -25,7 +25,7 @@ COVERAGE_PROCESS_START="$PWD/pyproject.toml" \
 PYTHONPATH="src:tests/coverage_site" \
 coverage run -m pytest -q
 coverage combine
-coverage report --show-missing --fail-under=85
+coverage report --show-missing --fail-under=86
 ```
 
 The test suite is also compatible with the standard library:

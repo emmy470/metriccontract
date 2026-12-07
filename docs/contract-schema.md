@@ -13,7 +13,25 @@
 | `defaults.currency` | string | 否 | 默认币种，写入指纹 |
 | `sql_paths` | list[string] | 否 | 目录、文件或 glob（相对契约文件） |
 | `metrics` | list[metric] | 否 | 指标列表；新增项目可由 `init` 生成 |
+| `exclude` | object | 否 | 排除不参与检查的路径或指标 |
 | `fail_on` | `breaking` / `warn` / `never` | 否 | `check` 默认退出阈值，默认 `warn` |
+
+## exclude
+
+```yaml
+exclude:
+  paths:
+    - "legacy/**"
+  metrics:
+    - "debug_*"
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `paths` | list[string] | 相对契约文件的目录前缀或 glob；匹配大小写不敏感 |
+| `metrics` | list[string] | 指标名 glob；匹配大小写不敏感 |
+
+被排除的路径不会进入扫描；被排除的指标不参与漂移、新增、缺失判定，也不会被 `accept` 写回。排除数量会出现在摘要中。
 
 ## metric
 

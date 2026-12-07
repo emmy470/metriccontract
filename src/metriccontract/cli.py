@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 from . import __version__
-from .checker import check_contract, init_from_path
+from .checker import accept_baselines, check_contract, init_from_path
 from .config import (
     load_fingerprint_document,
     write_contract_file,
@@ -21,6 +21,19 @@ from .extract.sqlglot_adapter import validate_dialect
 from .integrations.exit_codes import EXIT_CONFIG_ERROR, EXIT_DRIFT, EXIT_OK
 from .models import CheckItem, CheckReport, MetricDiff
 from .report import render_html, render_json, render_markdown, render_text
+
+
+def _add_changed_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--changed",
+        action="store_true",
+        help="只处理 Git 变更文件；默认比较工作区与 HEAD",
+    )
+    parser.add_argument(
+        "--base-ref",
+        default=None,
+        help="与指定 Git 引用比较，例如 origin/main",
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -56,6 +69,24 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="退出码触发等级；默认读取契约 fail_on",
     )
+    _add_changed_options(check_parser)
+
+    accept_parser = subparsers.add_parser("accept", help="将当前 SQL 指纹写回基线")
+    accept_parser.add_argument("--config", default="metriccontract.yaml", help="契约文件")
+    accept_parser.add_argument("--path", default=None, help="覆盖扫描路径")
+    accept_parser.add_argument(
+        "--metric",
+        action="append",
+        default=[],
+        help="只接受匹配的指标名或 glob；可重复",
+    )
+    accept_parser.add_argument(
+        "--reason",
+        default="accept 命令确认口径变更",
+        help="写入 baseline.reason 的变更原因",
+    )
+    accept_parser.add_argument("--dry-run", action="store_true", help="只显示，不写文件")
+    _add_changed_options(accept_parser)
 
     diff_parser = subparsers.add_parser("diff", help="比较两份指纹文件")
     diff_parser.add_argument("--base", required=True, help="基线指纹 YAML/JSON")
@@ -85,6 +116,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="退出码触发等级",
     )
+    _add_changed_options(report_parser)
     return parser
 
 
@@ -196,8 +228,16 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
+    if args.base_ref and not args.changed:
+        print("错误: --base-ref 需要与 --changed 一起使用", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
     try:
-        report = check_contract(args.config, path_override=args.path)
+        report = check_contract(
+            args.config,
+            path_override=args.path,
+            changed_only=args.changed,
+            base_ref=args.base_ref,
+        )
     except (MetricContractError, ValueError) as exc:
         print(f"错误: {exc}", file=sys.stderr)
         return EXIT_CONFIG_ERROR
@@ -224,8 +264,16 @@ def _cmd_diff(args: argparse.Namespace) -> int:
 
 
 def _cmd_report(args: argparse.Namespace) -> int:
+    if args.base_ref and not args.changed:
+        print("错误: --base-ref 需要与 --changed 一起使用", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
     try:
-        report = check_contract(args.config, path_override=args.path)
+        report = check_contract(
+            args.config,
+            path_override=args.path,
+            changed_only=args.changed,
+            base_ref=args.base_ref,
+        )
     except (MetricContractError, ValueError) as exc:
         print(f"错误: {exc}", file=sys.stderr)
         return EXIT_CONFIG_ERROR
@@ -241,6 +289,45 @@ def _cmd_report(args: argparse.Namespace) -> int:
     return _report_exit_code(report, args.fail_on)
 
 
+def _cmd_accept(args: argparse.Namespace) -> int:
+    if args.base_ref and not args.changed:
+        print("错误: --base-ref 需要与 --changed 一起使用", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
+    try:
+        result = accept_baselines(
+            args.config,
+            path_override=args.path,
+            changed_only=args.changed,
+            base_ref=args.base_ref,
+            metric_patterns=args.metric,
+            reason=args.reason,
+            dry_run=args.dry_run,
+        )
+    except (MetricContractError, ValueError) as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
+
+    changed = result.updated + result.added
+    if changed:
+        for name in result.updated:
+            print(f"更新基线: {name}")
+        for name in result.added:
+            print(f"新增基线: {name}")
+    else:
+        print("没有需要接受的基线变更。")
+    if result.skipped_missing:
+        print("跳过缺失指标: " + ", ".join(result.skipped_missing), file=sys.stderr)
+    if result.skipped_out_of_scope:
+        print(f"跳过变更范围外指标: {result.skipped_out_of_scope}", file=sys.stderr)
+    if result.excluded:
+        print("排除指标: " + ", ".join(result.excluded), file=sys.stderr)
+    if result.written:
+        print(f"基线已写回 {result.config_path}")
+    elif changed:
+        print("dry-run，未写文件")
+    return EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -248,6 +335,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_init(args)
     if args.command == "check":
         return _cmd_check(args)
+    if args.command == "accept":
+        return _cmd_accept(args)
     if args.command == "diff":
         return _cmd_diff(args)
     if args.command == "report":

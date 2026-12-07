@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Literal
 
+from .changes import changed_paths as git_changed_paths
 from .config import (
     BaselineConfig,
     ContractConfig,
@@ -15,11 +17,18 @@ from .config import (
     MetricConfig,
     load_contract,
     resolve_path,
+    write_contract_file,
 )
 from .diff.engine import compare_fingerprints
-from .errors import ScanError
+from .errors import ConfigError, ScanError
 from .extract.normalizer import normalize_fingerprint
-from .extract.scanner import ScanResult, scan_paths
+from .extract.scanner import (
+    ScanResult,
+    expand_sql_paths,
+    matches_any,
+    path_matches_patterns,
+    scan_paths,
+)
 from .models import (
     Candidate,
     CheckItem,
@@ -30,6 +39,17 @@ from .models import (
     ScanIssue,
     Severity,
 )
+
+
+@dataclass
+class AcceptResult:
+    config_path: str
+    updated: list[str]
+    added: list[str]
+    skipped_missing: list[str]
+    skipped_out_of_scope: int
+    excluded: list[str]
+    written: bool
 
 
 def _normalized_baseline(
@@ -78,6 +98,78 @@ def _new_diff(name: str, candidate: MetricFingerprint | None) -> MetricDiff:
     )
 
 
+def _path_key(path: str | Path) -> str:
+    return os.path.normcase(str(Path(path).resolve(strict=False)))
+
+
+def _exclusion_patterns(
+    contract: ContractConfig, field: Literal["paths", "metrics"]
+) -> tuple[str, ...]:
+    if contract.exclude is None:
+        return ()
+    return tuple(getattr(contract.exclude, field))
+
+
+def _metric_name_excluded(name: str, contract: ContractConfig) -> bool:
+    return matches_any(name, _exclusion_patterns(contract, "metrics"))
+
+
+def _metric_source_excluded(
+    source: str | None,
+    *,
+    contract: ContractConfig,
+    base_dir: Path,
+) -> bool:
+    patterns = _exclusion_patterns(contract, "paths")
+    if source is None or not patterns:
+        return False
+    return path_matches_patterns(
+        resolve_path(base_dir, source),
+        patterns,
+        root=base_dir,
+    )
+
+
+def _metric_is_excluded(
+    metric: MetricConfig,
+    *,
+    contract: ContractConfig,
+    base_dir: Path,
+) -> bool:
+    return _metric_name_excluded(metric.name, contract) or _metric_source_excluded(
+        metric.source,
+        contract=contract,
+        base_dir=base_dir,
+    )
+
+
+def _metric_in_changed_scope(
+    metric: MetricConfig,
+    candidates: list[Candidate],
+    *,
+    base_dir: Path,
+    changed: frozenset[Path],
+) -> bool:
+    changed_keys = {_path_key(item) for item in changed}
+    if metric.source:
+        return _path_key(resolve_path(base_dir, metric.source)) in changed_keys
+    return any(
+        candidate.fingerprint.metric == metric.name
+        and _path_key(resolve_path(base_dir, candidate.source)) in changed_keys
+        for candidate in candidates
+    )
+
+
+def _contract_patterns(contract: ContractConfig) -> list[str]:
+    patterns: list[str] = list(contract.sql_paths)
+    for metric in contract.metrics:
+        if metric.source and metric.source not in patterns:
+            patterns.append(metric.source)
+    if not patterns:
+        raise ScanError("契约中没有 sql_paths，也没有为指标配置 source")
+    return patterns
+
+
 def _candidate_for_metric(
     metric: MetricConfig,
     candidates: list[Candidate],
@@ -104,32 +196,50 @@ def _scan_for_contract(
     *,
     base_dir: Path,
     path_override: str | Path | None,
-) -> ScanResult:
+    changed_only: bool,
+    base_ref: str | None,
+) -> tuple[ScanResult, frozenset[Path] | None]:
     defaults = contract.defaults
+    exclude_paths = _exclusion_patterns(contract, "paths")
     if path_override is not None:
         override = Path(path_override)
         if not override.is_absolute():
             override = (Path.cwd() / override).resolve()
-        return scan_paths(
-            [override],
+        patterns: list[str | Path] = [override]
+    else:
+        patterns = list(_contract_patterns(contract))
+
+    changed: frozenset[Path] | None = None
+    if changed_only:
+        changed = frozenset(git_changed_paths(base_ref, base_dir=base_dir))
+        existing = expand_sql_paths(
+            patterns,
+            base_dir=base_dir,
+            exclude_paths=exclude_paths,
+        )
+        changed_keys = {_path_key(path) for path in changed}
+        selected = sorted(path for path in existing if _path_key(path) in changed_keys)
+        if not selected:
+            return ScanResult(files_scanned=0), changed
+        scan = scan_paths(
+            selected,
             base_dir=base_dir,
             dialect=defaults.dialect,
             timezone=defaults.timezone,
             currency=defaults.currency,
         )
+        return scan, changed
 
-    patterns: list[str] = list(contract.sql_paths)
-    for metric in contract.metrics:
-        if metric.source and metric.source not in patterns:
-            patterns.append(metric.source)
-    if not patterns:
-        raise ScanError("契约中没有 sql_paths，也没有为指标配置 source")
-    return scan_paths(
-        patterns,
-        base_dir=base_dir,
-        dialect=defaults.dialect,
-        timezone=defaults.timezone,
-        currency=defaults.currency,
+    return (
+        scan_paths(
+            patterns,
+            base_dir=base_dir,
+            exclude_paths=exclude_paths,
+            dialect=defaults.dialect,
+            timezone=defaults.timezone,
+            currency=defaults.currency,
+        ),
+        None,
     )
 
 
@@ -138,6 +248,8 @@ def check_contract(
     *,
     path_override: str | Path | None = None,
     include_unregistered: bool = True,
+    changed_only: bool = False,
+    base_ref: str | None = None,
 ) -> CheckReport:
     """Load a contract, scan its SQL, and compare current fingerprints to baselines."""
 
@@ -145,7 +257,13 @@ def check_contract(
     contract = load_contract(config_file)
     base_dir = config_file.parent.resolve()
     try:
-        scan = _scan_for_contract(contract, base_dir=base_dir, path_override=path_override)
+        scan, changed = _scan_for_contract(
+            contract,
+            base_dir=base_dir,
+            path_override=path_override,
+            changed_only=changed_only,
+            base_ref=base_ref,
+        )
     except ScanError as exc:
         # A registered metric whose SQL file disappeared should surface as a
         # missing metric (exit 1), not as an opaque scan failure.
@@ -159,6 +277,7 @@ def check_contract(
                 )
             ]
         )
+        changed = None
     report = CheckReport(
         config_path=str(config_file),
         scan_issues=list(scan.issues),
@@ -168,8 +287,19 @@ def check_contract(
     dialect = contract.defaults.dialect
 
     registered: set[str] = set()
+    excluded: list[str] = []
     for metric in contract.metrics:
         registered.add(metric.name)
+        if _metric_is_excluded(metric, contract=contract, base_dir=base_dir):
+            excluded.append(metric.name)
+            continue
+        if changed is not None and not _metric_in_changed_scope(
+            metric,
+            scan.candidates,
+            base_dir=base_dir,
+            changed=changed,
+        ):
+            continue
         candidate = _candidate_for_metric(metric, scan.candidates, base_dir=base_dir)
         if metric.baseline is None:
             report.items.append(
@@ -215,6 +345,9 @@ def check_contract(
             if name in registered:
                 continue
             registered.add(name)
+            if _metric_name_excluded(name, contract):
+                excluded.append(name)
+                continue
             report.items.append(
                 CheckItem(
                     metric=name,
@@ -224,7 +357,113 @@ def check_contract(
                     message="SQL 中存在未登记指标",
                 )
             )
+    report.excluded_metrics = sorted(set(excluded))
     return report
+
+
+def accept_baselines(
+    config_path: str | Path,
+    *,
+    path_override: str | Path | None = None,
+    changed_only: bool = False,
+    base_ref: str | None = None,
+    metric_patterns: Iterable[str] = (),
+    reason: str = "accept 命令确认口径变更",
+    dry_run: bool = False,
+) -> AcceptResult:
+    """Write current candidate fingerprints back to the contract baseline."""
+
+    config_file = Path(config_path)
+    contract = load_contract(config_file)
+    base_dir = config_file.parent.resolve()
+    patterns = tuple(pattern.strip() for pattern in metric_patterns if pattern.strip())
+    if patterns and not any(matches_any(metric.name, patterns) for metric in contract.metrics):
+        raise ConfigError("--metric 没有匹配到契约中的指标")
+    audit_reason = reason.strip()
+    if not audit_reason:
+        raise ConfigError("接受基线的 reason 不能为空")
+
+    try:
+        scan, changed = _scan_for_contract(
+            contract,
+            base_dir=base_dir,
+            path_override=path_override,
+            changed_only=changed_only,
+            base_ref=base_ref,
+        )
+    except ScanError as exc:
+        if not str(exc).startswith("没有找到 .sql 文件"):
+            raise
+        scan = ScanResult()
+        changed = frozenset() if changed_only else None
+    errors = [issue for issue in scan.issues if issue.severity == "error"]
+    if errors:
+        first = errors[0]
+        raise ScanError(f"扫描存在错误，拒绝写回基线: {first.source}:{first.line} {first.message}")
+
+    dialect = contract.defaults.dialect
+    updated: list[str] = []
+    added: list[str] = []
+    skipped_missing: list[str] = []
+    excluded: list[str] = []
+    skipped_out_of_scope = 0
+    for metric in contract.metrics:
+        if patterns and not matches_any(metric.name, patterns):
+            continue
+        if _metric_is_excluded(metric, contract=contract, base_dir=base_dir):
+            excluded.append(metric.name)
+            continue
+        if changed is not None and not _metric_in_changed_scope(
+            metric,
+            scan.candidates,
+            base_dir=base_dir,
+            changed=changed,
+        ):
+            skipped_out_of_scope += 1
+            continue
+        candidate = _candidate_for_metric(metric, scan.candidates, base_dir=base_dir)
+        if candidate is None:
+            if metric.baseline is not None:
+                skipped_missing.append(metric.name)
+            continue
+        current = _normalized_baseline(
+            candidate.fingerprint,
+            name=metric.name,
+            dialect=dialect,
+        )
+        previous = (
+            _normalized_baseline(
+                metric.baseline.fingerprint,
+                name=metric.name,
+                dialect=dialect,
+            )
+            if metric.baseline is not None
+            else None
+        )
+        if previous is not None and previous.digest == current.digest:
+            continue
+        metric.baseline = BaselineConfig(
+            fingerprint=current,
+            recorded_at=date.today().isoformat(),
+            reason=audit_reason,
+        )
+        if previous is None:
+            added.append(metric.name)
+        else:
+            updated.append(metric.name)
+
+    written = bool(updated or added) and not dry_run
+    if written:
+        write_contract_file(config_file, contract)
+    return AcceptResult(
+        config_path=str(config_file),
+        updated=updated,
+        added=added,
+        skipped_missing=skipped_missing,
+        skipped_out_of_scope=skipped_out_of_scope,
+        excluded=sorted(set(excluded)),
+        written=written,
+    )
 
 
 def _unique_name(name: str, used: set[str]) -> str:

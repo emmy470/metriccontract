@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import unittest
+from unittest import mock
 
-from .helpers import remove_scratch, run_cli, scratch_dir, write
+from .helpers import clean_git_environment, remove_scratch, run_cli, scratch_dir, write
 
 GMV_SQL = """
 SELECT
@@ -20,6 +22,9 @@ class CliTest(unittest.TestCase):
     def setUp(self) -> None:
         self.root = scratch_dir("cli")
         self.addCleanup(remove_scratch, self.root)
+        context = clean_git_environment()
+        context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
         self.sql = self.root / "sql" / "gmv.sql"
 
     def _init(self) -> None:
@@ -34,7 +39,7 @@ class CliTest(unittest.TestCase):
     def test_help_lists_commands(self) -> None:
         result = run_cli(["--help"], cwd=self.root)
         self.assertEqual(result.returncode, 0)
-        for command in ("init", "check", "diff", "report"):
+        for command in ("init", "check", "accept", "diff", "report"):
             self.assertIn(command, result.stdout)
 
     def test_init_empty_directory_has_friendly_message(self) -> None:
@@ -181,6 +186,54 @@ class CliTest(unittest.TestCase):
         payload = json.loads(result.stdout)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertEqual(payload["summary"]["items"]["new"], 1)
+
+    def test_accept_updates_baseline_and_check_passes(self) -> None:
+        self._init()
+        write(self.sql, GMV_SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        accepted = run_cli(
+            ["accept", "--reason", "已复核金额字段调整"],
+            cwd=self.root,
+        )
+        self.assertEqual(accepted.returncode, 0, accepted.stderr + accepted.stdout)
+        self.assertIn("更新基线: gmv_daily", accepted.stdout)
+        checked = run_cli(["check"], cwd=self.root)
+        self.assertEqual(checked.returncode, 0, checked.stderr + checked.stdout)
+        config = (self.root / "metriccontract.yaml").read_text(encoding="utf-8")
+        self.assertIn("已复核金额字段调整", config)
+
+    def test_accept_dry_run_does_not_write(self) -> None:
+        self._init()
+        write(self.sql, GMV_SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        before = (self.root / "metriccontract.yaml").read_text(encoding="utf-8")
+        result = run_cli(["accept", "--dry-run"], cwd=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("dry-run", result.stdout)
+        self.assertEqual(
+            (self.root / "metriccontract.yaml").read_text(encoding="utf-8"),
+            before,
+        )
+
+    def test_accept_metric_without_match_returns_two(self) -> None:
+        self._init()
+        result = run_cli(["accept", "--metric", "missing_*"], cwd=self.root)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("没有匹配", result.stderr)
+
+    def test_base_ref_requires_changed(self) -> None:
+        self._init()
+        result = run_cli(["check", "--base-ref", "HEAD"], cwd=self.root)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--changed", result.stderr)
+
+    def test_changed_outside_git_returns_two(self) -> None:
+        self._init()
+        with mock.patch.dict(
+            os.environ,
+            {"GIT_CEILING_DIRECTORIES": str(self.root.parent.resolve())},
+        ):
+            result = run_cli(["check", "--changed"], cwd=self.root)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("Git", result.stderr)
 
     def test_check_json_format(self) -> None:
         self._init()
