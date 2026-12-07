@@ -43,8 +43,13 @@ jobs:
           fail_on: breaking
           changed: true
       - name: Assert incremental input guard
-        if: steps.missing_base_ref.outcome != 'failure'
+        if: always()
         shell: bash
+        env:
+          GUARD_OUTCOME: ${{ steps.missing_base_ref.outcome }}
         run: |
-          echo "::error::changed=true without base_ref must fail."
-          exit 1
+          if [ "$GUARD_OUTCOME" != "failure" ]; then
+            echo "::error::changed=true without base_ref must fail."
+            exit 1
+          fi
+          echo "PASS: changed=true without base_ref was rejected."
