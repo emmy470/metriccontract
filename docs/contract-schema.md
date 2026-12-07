@@ -50,7 +50,7 @@
 | `joins` | list[string] | `left join demo_regions ON o.region_id = r.region_id` |
 | `currency` | string/null | `CNY` |
 | `timezone` | string/null | `Asia/Shanghai` |
-| `extras` | map[string,string] | `window: rolling_30d` |
+| `extras` | map[string,string] | `window.1.partition_by: region_id`、`window.1.frame: DEFAULT`、`rolling_window: rolling_30d` |
 
 ## 默认严重等级
 

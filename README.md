@@ -95,16 +95,21 @@ pipx install "git+https://github.com/emmy470/metriccontract.git"
 
 Windows 10/11 x64 可直接下载单文件程序，无需安装 Python：
 
-- [下载 metriccontract-0.1.0-windows-x86_64.exe](https://github.com/emmy470/metriccontract/releases/download/v0.1.0/metriccontract-0.1.0-windows-x86_64.exe)
-- SHA256：`d2d09f59d4bbb0b2ef35fbb1688925ccd49097a151bcd0369165a2065fa10a49`
+- [下载 metriccontract-0.2.0-windows-x86_64.exe](https://github.com/emmy470/metriccontract/releases/download/v0.2.0/metriccontract-0.2.0-windows-x86_64.exe)
+- 文件大小：20.27 MiB（21,259,467 字节）
+- SHA256：`b81b7ffda81b1ae2a28d3635e3c21d5a111c36be81f9a6feebce2065e3895fc4`
 
 ```powershell
-Get-FileHash .\metriccontract-0.1.0-windows-x86_64.exe -Algorithm SHA256
-.\metriccontract-0.1.0-windows-x86_64.exe --version
-.\metriccontract-0.1.0-windows-x86_64.exe check --config metriccontract.yaml
+Get-FileHash .\metriccontract-0.2.0-windows-x86_64.exe -Algorithm SHA256
+.\metriccontract-0.2.0-windows-x86_64.exe --version
+.\metriccontract-0.2.0-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
 该文件为未签名的 PyInstaller 单文件程序；如 Windows SmartScreen 提示未知发布者，请先核对 SHA256 再运行。
+
+### 0.2.0 升级提示
+
+窗口函数与 CTE/子查询指标的指纹格式或语义上下文已修正；从 0.1.0 升级后，请重新生成或人工更新这些指标的 baseline。
 
 ### 从源码开发
 
@@ -243,7 +248,7 @@ fail_on: warn
 | `distinct_keys` | 去重键 |
 | `joins` | 参与 join 的表与条件 |
 | `currency` / `timezone` | 单位与统计时区 |
-| `extras` | 扩展语义，如滚动窗口 `window` |
+| `extras` | 扩展语义，如 `window.1.partition_by`、`window.1.order_by`、`window.1.frame`、`rolling_window` |
 
 ### 判定规则
 
@@ -362,7 +367,7 @@ v0.1 覆盖 `hive`、`doris`、`presto`、`clickhouse`，并额外接受 `spark`
 
 **Q8：怎么接受一次有意的口径变更？**
 
-更新 `metriccontract.yaml` 中对应的 `baseline.fingerprint`，在 `baseline.reason` 写明原因，再提交 PR。v0.1 不提供自动写回命令，避免误改基线。
+更新 `metriccontract.yaml` 中对应的 `baseline.fingerprint`，在 `baseline.reason` 写明原因，再提交 PR。当前版本暂不提供自动写回命令，避免误改基线。
 
 **Q9：和 dbt tests 有什么区别？**
 
@@ -376,8 +381,10 @@ dbt tests 验证数据质量；`metriccontract` 验证「指标定义本身是�
 
 ## Roadmap
 
-- **v0.2**：更多方言细节（MaxCompute）、窗口函数语义、基线版本历史。
-- **v0.3**：GitLab CI / pre-commit、口径清单 HTML 分享页。
+- **v0.2.0**：语义正确性加固（CTE/子查询、窗口函数、滚动窗口）。
+- **v0.2.1**：基线自动接受、排除规则、仅检查变更文件。
+- **v0.3.0**：单程序可视化、文件导入、可视化 diff 与确认更新基线。
+- **v0.3.1**：SARIF / JUnit、GitLab CI / pre-commit。
 - **v1.0 候选**：CSV/Parquet 导出与仓库口径对比，连接「SQL 口径」与「结果口径」。
 
 ---

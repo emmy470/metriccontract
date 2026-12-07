@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "metriccontract"
-version = "0.1.0"
+version = "0.2.0"
 description = "Unit tests for metric definitions: fingerprint SQL semantics and catch silent metric drift."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -23,7 +23,7 @@ classifiers = [
   "Topic :: Software Development :: Quality Assurance",
 ]
 dependencies = [
-  "sqlglot>=25",
+  "sqlglot>=30,<31",
   "pydantic>=2",
   "PyYAML>=6",
   "rich>=13",
@@ -99,4 +99,4 @@ source = ["metriccontract"]
 
 [tool.coverage.report]
 show_missing = true
-fail_under = 85
+fail_under = 86

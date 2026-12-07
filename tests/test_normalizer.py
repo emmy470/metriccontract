@@ -183,6 +183,31 @@ class NormalizerTest(unittest.TestCase):
         grain, column = infer_grain_from_expression(node)
         self.assertEqual((grain, column), ("minute", "pay_date"))
 
+    def test_grain_from_date_format_hour_day_and_year(self) -> None:
+        cases = [
+            ("yyyy-MM-dd HH", "hour"),
+            ("yyyy-MM-dd", "day"),
+            ("yyyy", "year"),
+        ]
+        for pattern, expected in cases:
+            with self.subTest(pattern=pattern):
+                node = exp.Anonymous(
+                    this="date_format",
+                    expressions=[exp.column("pay_date"), exp.Literal.string(pattern)],
+                )
+                grain, column = infer_grain_from_expression(node)
+                self.assertEqual((grain, column), (expected, "pay_date"))
+
+    def test_grain_from_unquoted_date_trunc_unit(self) -> None:
+        grain, column = infer_grain_from_expression(parse_expression("date_trunc(month, pay_date)"))
+        self.assertEqual((grain, column), ("month", "pay_date"))
+
+    def test_grain_from_date_trunc_without_column(self) -> None:
+        grain, column = infer_grain_from_expression(
+            parse_expression("date_trunc('month', current_date)")
+        )
+        self.assertEqual((grain, column), ("month", None))
+
     def test_grain_from_date_cast(self) -> None:
         grain, column = infer_grain_from_expression(parse_expression("cast(pay_date as date)"))
         self.assertEqual((grain, column), ("day", "pay_date"))
@@ -213,14 +238,58 @@ class NormalizerTest(unittest.TestCase):
             "rolling_30d",
         )
 
+    def test_rolling_window_normalized_date_add(self) -> None:
+        self.assertEqual(
+            infer_rolling_window(["dt >= DATE_ADD(CURRENT_DATE, 30 * -1)"]),
+            "rolling_30d",
+        )
+
+    def test_rolling_window_between(self) -> None:
+        self.assertEqual(
+            infer_rolling_window(["dt BETWEEN date_sub(current_date, 29) AND current_date"]),
+            "rolling_29d",
+        )
+
     def test_rolling_window_interval(self) -> None:
         self.assertEqual(
             infer_rolling_window(["dt >= current_date - interval 12 month"]),
             "rolling_12m",
         )
 
+    def test_rolling_window_interval_day(self) -> None:
+        self.assertEqual(
+            infer_rolling_window(["dt >= current_timestamp - interval 7 day"]),
+            "rolling_7d",
+        )
+
+    def test_rolling_window_parenthesized_arithmetic(self) -> None:
+        self.assertEqual(
+            infer_rolling_window(["dt >= current_date - (7 + 3)"]),
+            "rolling_10d",
+        )
+
+    def test_rolling_window_numeric_subtraction(self) -> None:
+        self.assertEqual(
+            infer_rolling_window(["dt >= current_date - 30"]),
+            "rolling_30d",
+        )
+
+    def test_rolling_window_rejects_unsupported_interval_units(self) -> None:
+        self.assertIsNone(infer_rolling_window(["dt >= current_date - interval 1 year"]))
+        self.assertIsNone(infer_rolling_window(["dt >= current_date - interval 1 week"]))
+
+    def test_rolling_window_rejects_non_positive_or_invalid_intervals(self) -> None:
+        self.assertIsNone(infer_rolling_window(["dt >= current_date - interval 0 day"]))
+        self.assertIsNone(infer_rolling_window(["dt >= current_date - interval 'oops' day"]))
+
     def test_no_rolling_window(self) -> None:
         self.assertIsNone(infer_rolling_window(["dt >= '2020-01-01'"]))
+
+    def test_future_date_add_is_not_a_lookback_window(self) -> None:
+        self.assertIsNone(infer_rolling_window(["dt >= date_add(current_date, 30)"]))
+
+    def test_upper_bound_is_not_a_lookback_window(self) -> None:
+        self.assertIsNone(infer_rolling_window(["dt <= date_sub(current_date, 30)"]))
 
     def test_time_column_from_filter(self) -> None:
         self.assertEqual(
@@ -230,6 +299,9 @@ class NormalizerTest(unittest.TestCase):
 
     def test_time_column_skips_non_date_and_invalid_filters(self) -> None:
         self.assertIsNone(infer_time_column_from_predicates(["status = 'PAID'", "date ("]))
+
+    def test_invalid_expression_falls_back_to_compact_text(self) -> None:
+        self.assertEqual(normalize_expression("date ("), "DATE (")
 
     def test_fingerprint_normalization_handles_blank_optional_fields(self) -> None:
         value = MetricFingerprint(

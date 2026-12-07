@@ -44,7 +44,7 @@ jobs:
         run: |
           coverage run -m pytest -q
           coverage combine
-          coverage report --show-missing --fail-under=85
+          coverage report --show-missing --fail-under=86
 
       - name: Build and install wheel
         run: |

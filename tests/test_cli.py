@@ -104,6 +104,66 @@ class CliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("错误", result.stderr)
 
+    def test_check_union_cte_returns_two(self) -> None:
+        self._init()
+        write(
+            self.sql,
+            "WITH all_orders AS ("
+            "SELECT order_id, paid_amount FROM demo_orders WHERE pay_status = 'PAID' "
+            "UNION ALL "
+            "SELECT order_id, paid_amount FROM archived_orders WHERE pay_status = 'PAID'"
+            ") "
+            "SELECT SUM(paid_amount) AS gmv_daily FROM all_orders;",
+        )
+        result = run_cli(["check"], cwd=self.root)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("UNION", result.stdout + result.stderr)
+
+    def test_check_cte_inner_filter_change_returns_one(self) -> None:
+        write(
+            self.sql,
+            "WITH base AS ("
+            "SELECT order_id, paid_amount, pay_date FROM demo_orders "
+            "WHERE pay_status = 'PAID' AND dt >= '2020-01-01'"
+            ") "
+            "SELECT pay_date AS stat_date, SUM(paid_amount) AS gmv_daily "
+            "FROM base GROUP BY pay_date;",
+        )
+        init = run_cli(
+            ["init", "--path", "sql", "--out", "metriccontract.yaml"],
+            cwd=self.root,
+        )
+        self.assertEqual(init.returncode, 0, init.stderr + init.stdout)
+        write(
+            self.sql,
+            self.sql.read_text(encoding="utf-8").replace(
+                "pay_status = 'PAID'", "pay_status = 'REFUNDED'"
+            ),
+        )
+        result = run_cli(["check", "--format", "markdown"], cwd=self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("filters", result.stdout)
+
+    def test_check_rolling_window_change_returns_one(self) -> None:
+        write(
+            self.sql,
+            "SELECT SUM(paid_amount) AS gmv_daily FROM demo_orders "
+            "WHERE dt >= date_sub(current_date, 30);",
+        )
+        init = run_cli(
+            ["init", "--path", "sql", "--out", "metriccontract.yaml"],
+            cwd=self.root,
+        )
+        self.assertEqual(init.returncode, 0, init.stderr + init.stdout)
+        write(
+            self.sql,
+            "SELECT SUM(paid_amount) AS gmv_daily FROM demo_orders "
+            "WHERE dt >= date_sub(current_date, 7);",
+        )
+        result = run_cli(["check", "--format", "markdown"], cwd=self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("time_grain", result.stdout)
+
     def test_check_missing_metric_returns_one(self) -> None:
         self._init()
         self.sql.unlink()

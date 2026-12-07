@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import cast
 
 from sqlglot import exp
+from sqlglot.optimizer.scope import Scope, build_scope
 
 from ..models import Candidate, MetricFingerprint
 from .normalizer import (
@@ -90,6 +92,109 @@ def _filters(select: exp.Select, dialect: str) -> tuple[str, ...]:
     return tuple(sorted(result))
 
 
+@dataclass(frozen=True)
+class _ScopeContext:
+    filters: frozenset[str]
+    joins: frozenset[str]
+    model: str
+
+
+def _scope_index(statement: exp.Expression) -> dict[int, Scope]:
+    if not isinstance(statement, exp.Select):
+        return {}
+    try:
+        root = build_scope(statement)
+    except Exception as exc:
+        raise ValueError(f"无法解析 SQL 作用域: {exc}") from exc
+    if root is None:
+        return {}
+    return {id(scope.expression): scope for scope in root.traverse()}
+
+
+def _direct_source_scopes(select: exp.Select, scope: Scope) -> list[Scope]:
+    result: list[Scope] = []
+    seen: set[int] = set()
+    nodes: list[exp.Expression] = []
+    from_clause = select.args.get("from_")
+    if from_clause and isinstance(from_clause.this, exp.Expression):
+        nodes.append(from_clause.this)
+    for join in select.args.get("joins") or []:
+        if isinstance(join, exp.Join) and isinstance(join.this, exp.Expression):
+            nodes.append(join.this)
+    for node in nodes:
+        alias = str(node.alias_or_name).lower()
+        selected = scope.selected_sources.get(alias)
+        source = selected[1] if selected is not None else scope.sources.get(alias)
+        if isinstance(source, Scope) and id(source) not in seen:
+            seen.add(id(source))
+            result.append(source)
+    return result
+
+
+def _resolve_model(
+    select: exp.Select,
+    scope: Scope,
+    dialect: str,
+    seen: set[int],
+) -> str:
+    if id(scope) in seen:
+        return ""
+    seen.add(id(scope))
+    from_clause = select.args.get("from_")
+    if not from_clause or not isinstance(from_clause.this, exp.Expression):
+        return ""
+    node = from_clause.this
+    alias = str(node.alias_or_name).lower()
+    selected = scope.selected_sources.get(alias)
+    source = selected[1] if selected is not None else scope.sources.get(alias)
+    if isinstance(source, Scope) and isinstance(source.expression, exp.Select):
+        return _resolve_model(source.expression, source, dialect, seen)
+    if isinstance(node, exp.Table):
+        return _table_name(node, dialect)
+    if isinstance(node, exp.Subquery) and isinstance(node.this, exp.Select):
+        return _model_name(node.this, dialect)
+    return ""
+
+
+def _collect_scope_context(scope: Scope, dialect: str, seen: set[int]) -> _ScopeContext:
+    if id(scope) in seen:
+        return _ScopeContext(frozenset(), frozenset(), "")
+    seen.add(id(scope))
+    select = scope.expression
+    if not isinstance(select, exp.Select):
+        raise ValueError("暂不支持 UNION/非 SELECT 数据源的口径语义穿透")
+    filters = set(_filters(select, dialect))
+    joins = set(_join_names(select, dialect))
+    model = _resolve_model(select, scope, dialect, set())
+    for source_scope in _direct_source_scopes(select, scope):
+        child = _collect_scope_context(source_scope, dialect, seen)
+        filters.update(child.filters)
+        joins.update(child.joins)
+        if not model:
+            model = child.model
+    return _ScopeContext(frozenset(filters), frozenset(joins), model)
+
+
+def _resolve_group_alias(node: exp.Expression, scope: Scope | None) -> exp.Expression:
+    if scope is None or not isinstance(node, exp.Column) or node.table:
+        return node
+    if not isinstance(scope.expression, exp.Select):
+        return node
+    name = str(node.name).lower()
+    matches: dict[str, exp.Expression] = {}
+    for source in _direct_source_scopes(scope.expression, scope):
+        inner = source.expression
+        if not isinstance(inner, exp.Select):
+            continue
+        for projection in inner.expressions:
+            if not isinstance(projection, exp.Alias) or projection.alias.lower() != name:
+                continue
+            matches.setdefault(projection.this.sql(dialect="hive"), projection.this)
+    if len(matches) == 1:
+        return next(iter(matches.values()))
+    return node
+
+
 def _group_expressions(select: exp.Select) -> list[exp.Expression]:
     group = select.args.get("group")
     if not group:
@@ -116,11 +221,14 @@ def _group_expressions(select: exp.Select) -> list[exp.Expression]:
 def _time_grain(
     select: exp.Select,
     filters: tuple[str, ...],
+    *,
+    scope: Scope | None = None,
 ) -> tuple[str, str | None, dict[str, str]]:
     extras: dict[str, str] = {}
     grain = "none"
     time_column: str | None = None
     for node in _group_expressions(select):
+        node = _resolve_group_alias(node, scope)
         candidate_grain, candidate_column = infer_grain_from_expression(node)
         if candidate_grain:
             grain = candidate_grain
@@ -132,7 +240,7 @@ def _time_grain(
         if grain == "none":
             grain = rolling
         else:
-            extras["window"] = rolling
+            extras["rolling_window"] = rolling
     if time_column is None:
         time_column = infer_time_column_from_predicates(filters)
     return grain, time_column, extras
@@ -187,16 +295,48 @@ def _derive_name(expression: exp.Expression, aggregate: str, alias: str | None) 
 
 
 def _window_extras(expression: exp.Expression, dialect: str) -> dict[str, str]:
-    windows = list(expression.find_all(exp.Window))
+    windows: list[exp.Window] = []
+    seen: set[int] = set()
+    for window in expression.find_all(exp.Window):
+        if id(window) in seen:
+            continue
+        seen.add(id(window))
+        windows.append(window)
     if not windows:
         return {}
-    window = windows[0]
-    spec = window.args.get("window") or window.args.get("spec") or window.args.get("partition_by")
-    if isinstance(spec, exp.Expression):
-        return {"window": normalize_expression(spec, dialect=dialect, strip_qualifiers=True)}
-    if spec:
-        return {"window": normalize_expression(str(spec), dialect=dialect)}
-    return {"window": "over"}
+    result: dict[str, str] = {}
+    for index, window in enumerate(windows, start=1):
+        prefix = f"window.{index}"
+        partition = [
+            normalize_expression(item, dialect=dialect, strip_qualifiers=True)
+            for item in window.args.get("partition_by") or []
+            if isinstance(item, exp.Expression)
+        ]
+        if partition:
+            result[f"{prefix}.partition_by"] = ", ".join(sorted(partition))
+
+        order = window.args.get("order")
+        if isinstance(order, exp.Order):
+            ordered: list[str] = []
+            for item in order.expressions:
+                if not isinstance(item, exp.Ordered):
+                    continue
+                direction = "DESC" if item.args.get("desc") else "ASC"
+                ordered.append(
+                    f"{normalize_expression(item.this, dialect=dialect, strip_qualifiers=True)} "
+                    f"{direction}"
+                )
+            if ordered:
+                result[f"{prefix}.order_by"] = ", ".join(ordered)
+
+        spec = window.args.get("spec")
+        if isinstance(spec, exp.Expression):
+            result[f"{prefix}.frame"] = normalize_expression(
+                spec, dialect=dialect, strip_qualifiers=True
+            )
+        else:
+            result[f"{prefix}.frame"] = "DEFAULT"
+    return result
 
 
 def _iter_selects(statement: exp.Expression) -> Iterable[exp.Select]:
@@ -223,7 +363,18 @@ def extract_candidates(
     """Extract every aggregate projection from one parsed statement."""
 
     result: list[Candidate] = []
+    scopes = _scope_index(statement)
     for select in _iter_selects(statement):
+        scope = scopes.get(id(select))
+        if scope is not None:
+            context = _collect_scope_context(scope, dialect, set())
+            filters = tuple(sorted(context.filters))
+            joins = tuple(sorted(context.joins))
+            model = context.model or _model_name(select, dialect)
+        else:
+            filters = _filters(select, dialect)
+            joins = _join_names(select, dialect)
+            model = _model_name(select, dialect)
         projections = list(select.expressions)
         for projection in projections:
             if isinstance(projection, exp.Alias):
@@ -240,19 +391,18 @@ def extract_candidates(
             aggregate = _aggregate_kind(expression)
             if aggregate == "unknown":
                 continue
-            filters = _filters(select, dialect)
-            grain, time_column, extras = _time_grain(select, filters)
+            grain, time_column, extras = _time_grain(select, filters, scope=scope)
             extras.update(_window_extras(expression, dialect))
             fingerprint = MetricFingerprint(
                 metric=_derive_name(expression, aggregate, alias),
-                model=_model_name(select, dialect),
+                model=model,
                 aggregate=aggregate,
                 expression=normalize_expression(expression, dialect=dialect, strip_qualifiers=True),
                 filters=filters,
                 time_grain=grain,
                 time_column=time_column,
                 distinct_keys=_distinct_keys(expression),
-                joins=_join_names(select, dialect),
+                joins=joins,
                 currency=currency,
                 timezone=timezone,
                 extras=extras,

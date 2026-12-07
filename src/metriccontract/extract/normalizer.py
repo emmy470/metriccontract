@@ -342,19 +342,118 @@ def infer_grain_from_expression(node: exp.Expression) -> tuple[str | None, str |
 
 
 def infer_rolling_window(texts: Iterable[str]) -> str | None:
-    """Detect a rolling window expressed with current_date and a day/month offset."""
+    """Detect a lookback window anchored on ``CURRENT_DATE``.
 
-    pattern = re.compile(
-        r"(?:date_sub|dateadd|date_add)\s*\(\s*current_date(?:\s*\(\s*\))?\s*,\s*[-+]?\s*(\d+)\s*\)"
-        r"|current_date(?:\s*\(\s*\))?\s*-\s*interval\s*(\d+)\s*(day|month)",
-        re.IGNORECASE,
-    )
+    Normalization turns ``date_sub(current_date, 30)`` into
+    ``DATE_ADD(CURRENT_DATE, 30 * -1)``.  Inspecting the AST, rather than the
+    original text, keeps detection stable across those equivalent forms.
+    """
+
     for text in texts:
-        match = pattern.search(text)
-        if match:
-            value = match.group(1) or match.group(2)
-            unit = (match.group(3) or "day").lower()
-            return f"rolling_{value}{'m' if unit.startswith('month') else 'd'}"
+        try:
+            node = parse_expression(text)
+        except ValueError:
+            continue
+        result = _lookback_window_from_predicate(node)
+        if result:
+            return result
+    return None
+
+
+def _is_current_date(node: exp.Expression | None) -> bool:
+    return isinstance(node, (exp.CurrentDate, exp.CurrentTimestamp))
+
+
+def _numeric_expression_value(node: exp.Expression | None) -> Decimal | None:
+    if node is None:
+        return None
+    if isinstance(node, exp.Paren):
+        return _numeric_expression_value(node.this)
+    if isinstance(node, exp.Literal) and node.is_number:
+        try:
+            return Decimal(str(node.this))
+        except InvalidOperation:
+            return None
+    if isinstance(node, exp.Neg):
+        value = _numeric_expression_value(node.this)
+        return -value if value is not None else None
+    if isinstance(node, exp.Mul):
+        left = _numeric_expression_value(node.this)
+        right = _numeric_expression_value(node.expression)
+        return left * right if left is not None and right is not None else None
+    if isinstance(node, exp.Add):
+        left = _numeric_expression_value(node.this)
+        right = _numeric_expression_value(node.expression)
+        return left + right if left is not None and right is not None else None
+    if isinstance(node, exp.Sub):
+        left = _numeric_expression_value(node.this)
+        right = _numeric_expression_value(node.expression)
+        return left - right if left is not None and right is not None else None
+    return None
+
+
+def _unit_name(node: exp.Expression) -> str:
+    raw = node.args.get("unit")
+    return str(getattr(raw, "this", raw) or "").lower()
+
+
+def _lookback_suffix(node: exp.Expression) -> str | None:
+    unit = _unit_name(node)
+    if unit.startswith("day") or unit in {"d", "dd"}:
+        return "d"
+    if unit.startswith("month") or unit in {"m", "mm", "mon"}:
+        return "m"
+    return None
+
+
+def _interval_lookback(node: exp.Interval) -> str | None:
+    value = _literal_value(node.this)
+    if value is None:
+        return None
+    try:
+        amount = Decimal(value)
+    except InvalidOperation:
+        return None
+    if amount <= 0:
+        return None
+    suffix = _lookback_suffix(node)
+    if suffix is None:
+        return None
+    return f"rolling_{int(amount)}{suffix}"
+
+
+def _lookback_window(node: exp.Expression | None) -> str | None:
+    if node is None:
+        return None
+    if isinstance(node, exp.TsOrDsAdd):
+        if not _is_current_date(node.this):
+            return None
+        value = _numeric_expression_value(node.expression)
+        if value is None or value >= 0:
+            return None
+        suffix = _lookback_suffix(node)
+        if suffix is None:
+            return None
+        return f"rolling_{abs(int(value))}{suffix}"
+    if isinstance(node, exp.Interval):
+        return _interval_lookback(node)
+    if isinstance(node, exp.Sub) and _is_current_date(node.this):
+        interval = node.expression
+        if isinstance(interval, exp.Interval):
+            return _interval_lookback(interval)
+        value = _numeric_expression_value(interval)
+        if value is not None and value > 0:
+            return f"rolling_{int(value)}d"
+    return None
+
+
+def _lookback_window_from_predicate(node: exp.Expression) -> str | None:
+    if isinstance(node, (exp.GTE, exp.GT)):
+        return _lookback_window(node.expression)
+    if isinstance(node, exp.Between):
+        low = node.args.get("low")
+        if isinstance(low, exp.Expression):
+            return _lookback_window(low)
     return None
 
 
