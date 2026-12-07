@@ -37,6 +37,9 @@ dev = [
   "mypy>=1.11",
   "build>=1.2",
 ]
+exe = [
+  "pyinstaller>=6.22",
+]
 
 [project.scripts]
 metriccontract = "metriccontract.cli:main"
@@ -57,6 +60,8 @@ include = [
   "examples",
   "docs",
   "action",
+  "packaging",
+  "scripts",
   "README.md",
   "CHANGELOG.md",
   "CONTRIBUTING.md",

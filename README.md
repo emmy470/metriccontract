@@ -91,6 +91,21 @@ uv tool install metriccontract
 pipx install "git+https://github.com/emmy470/metriccontract.git"
 ```
 
+### Windows 单文件（免 Python）
+
+Windows 10/11 x64 可直接下载单文件程序，无需安装 Python：
+
+- [下载 metriccontract-0.1.0-windows-x86_64.exe](https://github.com/emmy470/metriccontract/releases/download/v0.1.0/metriccontract-0.1.0-windows-x86_64.exe)
+- SHA256：`d2d09f59d4bbb0b2ef35fbb1688925ccd49097a151bcd0369165a2065fa10a49`
+
+```powershell
+Get-FileHash .\metriccontract-0.1.0-windows-x86_64.exe -Algorithm SHA256
+.\metriccontract-0.1.0-windows-x86_64.exe --version
+.\metriccontract-0.1.0-windows-x86_64.exe check --config metriccontract.yaml
+```
+
+该文件为未签名的 PyInstaller 单文件程序；如 Windows SmartScreen 提示未知发布者，请先核对 SHA256 再运行。
+
 ### 从源码开发
 
 ```bash

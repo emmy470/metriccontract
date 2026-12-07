@@ -19,6 +19,8 @@ All notable changes to this project are documented in this file.
 - 170 unit/integration tests using the standard library test runner and pytest;
   CLI subprocesses are included in coverage (86% total, threshold 85%).
 - Published to PyPI as `metriccontract 0.1.0`.
+- Windows x86_64 single-file executable built with PyInstaller, attached to the
+  GitHub Release; no Python installation required.
 
 ### Security
 
