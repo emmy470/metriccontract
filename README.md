@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/emmy470/metriccontract/main/assets/logo.png" width="112" alt="metriccontract logo">
+</p>
+
 # metriccontract
 
 **给数据指标口径写单元测试。**
@@ -95,15 +99,15 @@ pipx install "git+https://github.com/emmy470/metriccontract.git"
 
 Windows 10/11 x64 可直接下载单文件程序，无需安装 Python：
 
-- [下载 metriccontract-0.3.0-windows-x86_64.exe](https://github.com/emmy470/metriccontract/releases/download/v0.3.0/metriccontract-0.3.0-windows-x86_64.exe)
-- 文件大小：23.63 MiB（24,776,463 字节）
-- SHA256：`b267af7c5bb94b0a296d15b17714ad36ffc7e1dc958d90295ee87fb64d3912ba`
+- [下载 metriccontract-0.4.0-windows-x86_64.exe](https://github.com/emmy470/metriccontract/releases/download/v0.4.0/metriccontract-0.4.0-windows-x86_64.exe)
+- 文件大小：23.67 MiB（24,820,335 字节）
+- SHA256：`8c98c04d89c900caaa31d79b687d05e3d2bc0c61b09d5dbcd758de4626f307aa`
 
 ```powershell
-Get-FileHash .\metriccontract-0.3.0-windows-x86_64.exe -Algorithm SHA256
-.\metriccontract-0.3.0-windows-x86_64.exe --version
-.\metriccontract-0.3.0-windows-x86_64.exe gui --check-runtime
-.\metriccontract-0.3.0-windows-x86_64.exe check --config metriccontract.yaml
+Get-FileHash .\metriccontract-0.4.0-windows-x86_64.exe -Algorithm SHA256
+.\metriccontract-0.4.0-windows-x86_64.exe --version
+.\metriccontract-0.4.0-windows-x86_64.exe gui --check-runtime
+.\metriccontract-0.4.0-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
 该文件为未签名的 PyInstaller 单文件程序；如 Windows SmartScreen 提示未知发布者，请先核对 SHA256 再运行。
@@ -119,6 +123,10 @@ Get-FileHash .\metriccontract-0.3.0-windows-x86_64.exe -Algorithm SHA256
 ### 0.3.0 升级提示
 
 新增本地 GUI，不改变指纹格式或检查语义，因此从 0.2.x 升级无需重建 baseline。
+
+### 0.4.0 升级提示
+
+新增默认契约生成、可视化健康面板、LOGO 与单文件图标，不改变指纹格式；从 0.3.x 升级无需重建 baseline。
 
 ### 从源码开发
 
@@ -238,6 +246,7 @@ metriccontract report \
 ```
 
 生成单文件 `reports/metriccontract-report.html`，内联 CSS，无 CDN、无网络依赖。
+报告顶部包含状态卡片、通过率、指标状态分布和字段变更等级可视化。
 
 ### `gui`
 
@@ -259,8 +268,10 @@ metriccontract gui \
 界面支持：
 
 - 选择契约文件；
+- 没有契约文件时，导入 SQL 后可直接运行检查，或点击「生成默认契约…」；默认契约会把当前 SQL 指纹登记为 baseline；
 - 多选导入 SQL 文件或目录；未导入时使用契约中的 `sql_paths` / `source`，导入后只扫描这些路径，未包含的已登记指标会显示为缺失；
 - 按指标查看通过、漂移、新增、缺失和扫描错误；
+- 顶部健康概览显示状态计数、通过率、漂移/缺失指标和字段变更等级柱状图；
 - 选中指标后查看字段级 diff 及 breaking / warn / info 等级；
 - 填写变更原因后确认写回基线；只允许写回已登记指标的漂移或缺 baseline 项，不会自动登记 SQL 中出现的新指标；
 - 导出独立 HTML 报告；
@@ -377,7 +388,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: emmy470/metriccontract/action@v0.3.0
+      - uses: emmy470/metriccontract/action@v0.4.0
         with:
           config: metriccontract.yaml
           comment: true
@@ -391,7 +402,7 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-  - uses: emmy470/metriccontract/action@v0.3.0
+  - uses: emmy470/metriccontract/action@v0.4.0
     with:
       changed: true
       base_ref: ${{ github.event.pull_request.base.sha }}
@@ -489,7 +500,8 @@ dbt tests 验证数据质量；`metriccontract` 验证「指标定义本身是�
 - **v0.2.0**：已完成，语义正确性加固（CTE/子查询、窗口函数、滚动窗口）。
 - **v0.2.1**：已完成，基线自动接受、排除规则、仅检查变更文件。
 - **v0.3.0**：已完成，单程序可视化、文件导入、可视化 diff 与确认更新基线。
-- **v0.3.1**：SARIF / JUnit、GitLab CI / pre-commit。
+- **v0.4.0**：已完成，默认契约、健康概览可视化、LOGO 与单文件图标。
+- **v0.4.1**：SARIF / JUnit、GitLab CI / pre-commit。
 - **v1.0 候选**：CSV/Parquet 导出与仓库口径对比，连接「SQL 口径」与「结果口径」。
 
 ---

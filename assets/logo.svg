@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">metriccontract</title>
+  <desc id="desc">A validated metric mark: three ascending bars under a check mark.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0c1f33"/>
+      <stop offset="1" stop-color="#114d5e"/>
+    </linearGradient>
+    <clipPath id="rounded">
+      <rect x="16" y="16" width="480" height="480" rx="108"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#rounded)">
+    <rect x="16" y="16" width="480" height="480" fill="url(#background)"/>
+    <circle cx="430" cy="110" r="180" fill="#2dd4bf" opacity=".14"/>
+    <rect x="104" y="286" width="56" height="128" rx="18" fill="#60a5fa"/>
+    <rect x="228" y="222" width="56" height="192" rx="18" fill="#2dd4bf"/>
+    <rect x="352" y="148" width="56" height="266" rx="18" fill="#fbbf24"/>
+    <path d="M96 136 L205 238 L402 82" fill="none" stroke="#000000" stroke-opacity=".22" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M96 136 L205 238 L402 82" fill="none" stroke="#ffffff" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="96" cy="136" r="12" fill="#ffffff"/>
+    <circle cx="402" cy="82" r="12" fill="#ffffff"/>
+  </g>
+</svg>

@@ -94,6 +94,9 @@ class GuiUiTest(unittest.TestCase):
         app.run_check()
         rows = {row.metric: row for row in app.rows.values()}
         self.assertEqual(rows["gmv_daily"].status, "drift")
+        self.assertEqual(app.dashboard_cards["drift"].cget("text"), "1")
+        self.assertGreater(len(app.dashboard_canvas.find_all()), 0)
+        self.assertIn("通过率", app.health_var.get())
         gmv_id = next(iid for iid, row in app.rows.items() if row.metric == "gmv_daily")
         app.metric_tree.selection_set(gmv_id)
         app._on_metric_select()
@@ -120,6 +123,25 @@ class GuiUiTest(unittest.TestCase):
         ):
             app._export_html()
         self.assertIn("<!doctype html>", report_file.read_text(encoding="utf-8"))
+
+    def test_missing_contract_can_be_generated_from_imported_sql(self) -> None:
+        standalone = self.root / "standalone"
+        shutil.copytree(self.demo / "sql", standalone / "sql")
+        app = MetricContractApp(
+            self.window,
+            config_path=standalone / "metriccontract.yaml",
+        )
+        app._add_paths([standalone / "sql"])
+        with (
+            mock.patch("metriccontract.gui.messagebox.askyesno", return_value=True),
+            mock.patch("metriccontract.gui.messagebox.showinfo"),
+            mock.patch("metriccontract.gui.messagebox.showwarning"),
+            mock.patch("metriccontract.gui.messagebox.showerror"),
+        ):
+            app.run_check()
+        self.assertTrue((standalone / "sql" / "metriccontract.yaml").is_file())
+        self.assertEqual({row.status for row in app.rows.values()}, {"pass"})
+        self.assertEqual(len(app.rows), 4)
 
 
 if __name__ == "__main__":

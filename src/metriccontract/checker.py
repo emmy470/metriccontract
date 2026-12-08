@@ -548,19 +548,25 @@ def build_init_contract(
     )
 
 
-def init_from_path(
-    path: str | Path,
+def init_from_paths(
+    paths: Iterable[str | Path],
     *,
     dialect: str,
     output_path: str | Path,
     timezone: str | None = None,
     currency: str | None = None,
 ) -> tuple[ContractConfig, ScanResult]:
-    source = Path(path)
-    if not source.is_absolute():
-        source = (Path.cwd() / source).resolve()
+    sources: list[Path] = []
+    for value in paths:
+        source = Path(value)
+        if not source.is_absolute():
+            source = (Path.cwd() / source).resolve()
+        sources.append(source)
+    if not sources:
+        raise ScanError("没有提供 SQL 路径")
+
     scan = scan_paths(
-        [source],
+        sources,
         base_dir=Path.cwd(),
         dialect=dialect,
         timezone=timezone,
@@ -569,15 +575,20 @@ def init_from_path(
     output = Path(output_path)
     if not output.is_absolute():
         output = (Path.cwd() / output).resolve()
-    if source.is_dir():
-        try:
-            relative = source.relative_to(output.parent.resolve()).as_posix()
-        except ValueError:
-            relative = os.path.relpath(source, output.parent).replace(os.sep, "/")
-        pattern = f"{relative}/**/*.sql" if relative not in (".", "") else "**/*.sql"
-        sql_paths = [pattern]
-    else:
-        sql_paths = [_relative_for_config(str(source), base_dir=output.parent)]
+
+    sql_paths: list[str] = []
+    for source in sources:
+        if source.is_dir():
+            try:
+                relative = source.relative_to(output.parent.resolve()).as_posix()
+            except ValueError:
+                relative = os.path.relpath(source, output.parent).replace(os.sep, "/")
+            pattern = f"{relative}/**/*.sql" if relative not in (".", "") else "**/*.sql"
+        else:
+            pattern = _relative_for_config(str(source), base_dir=output.parent)
+        if pattern not in sql_paths:
+            sql_paths.append(pattern)
+
     contract = build_init_contract(
         scan,
         dialect=dialect,
@@ -587,3 +598,20 @@ def init_from_path(
         currency=currency,
     )
     return contract, scan
+
+
+def init_from_path(
+    path: str | Path,
+    *,
+    dialect: str,
+    output_path: str | Path,
+    timezone: str | None = None,
+    currency: str | None = None,
+) -> tuple[ContractConfig, ScanResult]:
+    return init_from_paths(
+        [path],
+        dialect=dialect,
+        output_path=output_path,
+        timezone=timezone,
+        currency=currency,
+    )

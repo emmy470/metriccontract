@@ -7,12 +7,13 @@ from PyInstaller.utils.hooks import collect_submodules
 
 spec_dir = Path(SPECPATH).resolve()
 project_root = spec_dir.parent
+asset_dir = project_root / "src" / "metriccontract" / "assets"
 
 a = Analysis(
     [str(spec_dir / "metriccontract_entrypoint.py")],
     pathex=[str(project_root / "src")],
     binaries=[],
-    datas=[],
+    datas=[(str(asset_dir), "metriccontract/assets")],
     hiddenimports=[*collect_submodules("sqlglot"), "metriccontract.gui"],
     hookspath=[],
     hooksconfig={},
@@ -29,6 +30,7 @@ exe = EXE(
     a.datas,
     [],
     name="metriccontract",
+    icon=str(spec_dir / "metriccontract.ico"),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

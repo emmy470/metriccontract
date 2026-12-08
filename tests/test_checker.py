@@ -10,6 +10,7 @@ from metriccontract.checker import (
     build_init_contract,
     check_contract,
     init_from_path,
+    init_from_paths,
 )
 from metriccontract.config import ContractConfig, load_contract, write_contract_file
 from metriccontract.errors import ChangeError, ScanError
@@ -206,6 +207,22 @@ metrics:
             output_path=self.root / "single.yaml",
         )
         self.assertEqual(file_contract.sql_paths, ["sql/gmv.sql"])
+
+    def test_init_from_multiple_paths_generates_combined_contract(self) -> None:
+        extra = write(
+            self.root / "more" / "refund.sql",
+            "SELECT SUM(refund_amount) AS refund_daily FROM demo_orders",
+        )
+        contract, scan = init_from_paths(
+            [self.root / "sql", extra],
+            dialect="hive",
+            output_path=self.root / "metriccontract.yaml",
+        )
+        self.assertEqual(contract.sql_paths, ["sql/**/*.sql", "more/refund.sql"])
+        self.assertEqual(
+            {metric.name for metric in contract.metrics}, {"gmv_daily", "refund_daily"}
+        )
+        self.assertEqual(scan.files_scanned, 2)
 
     def test_accept_updates_baseline_and_check_passes(self) -> None:
         path = write(self.root / "metriccontract.yaml", self._contract())
