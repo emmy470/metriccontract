@@ -37,12 +37,18 @@ jobs:
       - name: Type check
         run: mypy src
 
+      - name: Install GUI test runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+
       - name: Tests
         env:
           COVERAGE_PROCESS_START: ${{ github.workspace }}/pyproject.toml
           PYTHONPATH: ${{ github.workspace }}/src:${{ github.workspace }}/tests/coverage_site
+          METRICCONTRACT_RUN_GUI_TESTS: "1"
         run: |
-          coverage run -m pytest -q
+          xvfb-run -a coverage run -m pytest -q
           coverage combine
           coverage report --show-missing --fail-under=86
 

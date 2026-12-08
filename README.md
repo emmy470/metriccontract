@@ -95,14 +95,15 @@ pipx install "git+https://github.com/emmy470/metriccontract.git"
 
 Windows 10/11 x64 可直接下载单文件程序，无需安装 Python：
 
-- [下载 metriccontract-0.2.1-windows-x86_64.exe](https://github.com/emmy470/metriccontract/releases/download/v0.2.1/metriccontract-0.2.1-windows-x86_64.exe)
-- 文件大小：20.29 MiB（21,271,151 字节）
-- SHA256：`a87c00e556b063c378de33952ed58e1128e482868cff667b72648f6b9310cc37`
+- [下载 metriccontract-0.3.0-windows-x86_64.exe](https://github.com/emmy470/metriccontract/releases/download/v0.3.0/metriccontract-0.3.0-windows-x86_64.exe)
+- 文件大小：23.63 MiB（24,776,463 字节）
+- SHA256：`b267af7c5bb94b0a296d15b17714ad36ffc7e1dc958d90295ee87fb64d3912ba`
 
 ```powershell
-Get-FileHash .\metriccontract-0.2.1-windows-x86_64.exe -Algorithm SHA256
-.\metriccontract-0.2.1-windows-x86_64.exe --version
-.\metriccontract-0.2.1-windows-x86_64.exe check --config metriccontract.yaml
+Get-FileHash .\metriccontract-0.3.0-windows-x86_64.exe -Algorithm SHA256
+.\metriccontract-0.3.0-windows-x86_64.exe --version
+.\metriccontract-0.3.0-windows-x86_64.exe gui --check-runtime
+.\metriccontract-0.3.0-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
 该文件为未签名的 PyInstaller 单文件程序；如 Windows SmartScreen 提示未知发布者，请先核对 SHA256 再运行。
@@ -114,6 +115,10 @@ Get-FileHash .\metriccontract-0.2.1-windows-x86_64.exe -Algorithm SHA256
 ### 0.2.1 升级提示
 
 新增 `accept`、`exclude` 与 `--changed`，不改变已有指纹格式，因此从 0.2.0 升级无需重建 baseline。
+
+### 0.3.0 升级提示
+
+新增本地 GUI，不改变指纹格式或检查语义，因此从 0.2.x 升级无需重建 baseline。
 
 ### 从源码开发
 
@@ -143,6 +148,7 @@ PYTHONPATH=src python -m unittest discover -s tests -t .
 | `metriccontract accept` | 复核后把当前指纹写回基线 | 有意口径变更 |
 | `metriccontract diff` | 对比两份指纹 YAML/JSON | 跨分支、跨环境比较 |
 | `metriccontract report` | 生成 Markdown / 独立 HTML 报告 | 周报、审计、PR 附件 |
+| `metriccontract gui` | 启动单窗口可视化检查与基线确认 | 本地导入 SQL、查看字段级 diff |
 
 ### `init`
 
@@ -232,6 +238,41 @@ metriccontract report \
 ```
 
 生成单文件 `reports/metriccontract-report.html`，内联 CSS，无 CDN、无网络依赖。
+
+### `gui`
+
+不需要记命令行参数时，可以启动本地单窗口界面：
+
+```bash
+metriccontract gui --config metriccontract.yaml
+```
+
+也可以在启动时预导入一个或多个 SQL 文件、目录：
+
+```bash
+metriccontract gui \
+  --config metriccontract.yaml \
+  --path warehouse/sql/ads_gmv_daily.sql \
+  --path warehouse/sql/dwd
+```
+
+界面支持：
+
+- 选择契约文件；
+- 多选导入 SQL 文件或目录；未导入时使用契约中的 `sql_paths` / `source`，导入后只扫描这些路径，未包含的已登记指标会显示为缺失；
+- 按指标查看通过、漂移、新增、缺失和扫描错误；
+- 选中指标后查看字段级 diff 及 breaking / warn / info 等级；
+- 填写变更原因后确认写回基线；只允许写回已登记指标的漂移或缺 baseline 项，不会自动登记 SQL 中出现的新指标；
+- 导出独立 HTML 报告；
+- 使用 F5 或 Ctrl+Enter 重新检查。
+
+启动前可检查 Tkinter 环境：
+
+```bash
+metriccontract gui --check-runtime
+```
+
+GUI 仍然只解析本地 SQL，不连数据库、不执行 SQL、不上传 SQL 或数据。Linux 无桌面环境需要 Tkinter 与虚拟显示；Windows 单文件程序已包含运行所需组件。
 
 ---
 
@@ -336,7 +377,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: emmy470/metriccontract/action@v0.2.1
+      - uses: emmy470/metriccontract/action@v0.3.0
         with:
           config: metriccontract.yaml
           comment: true
@@ -350,7 +391,7 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-  - uses: emmy470/metriccontract/action@v0.2.1
+  - uses: emmy470/metriccontract/action@v0.3.0
     with:
       changed: true
       base_ref: ${{ github.event.pull_request.base.sha }}
@@ -447,7 +488,7 @@ dbt tests 验证数据质量；`metriccontract` 验证「指标定义本身是�
 
 - **v0.2.0**：已完成，语义正确性加固（CTE/子查询、窗口函数、滚动窗口）。
 - **v0.2.1**：已完成，基线自动接受、排除规则、仅检查变更文件。
-- **v0.3.0**：下一阶段，单程序可视化、文件导入、可视化 diff 与确认更新基线。
+- **v0.3.0**：已完成，单程序可视化、文件导入、可视化 diff 与确认更新基线。
 - **v0.3.1**：SARIF / JUnit、GitLab CI / pre-commit。
 - **v1.0 候选**：CSV/Parquet 导出与仓库口径对比，连接「SQL 口径」与「结果口径」。
 

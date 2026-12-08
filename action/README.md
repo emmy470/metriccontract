@@ -3,7 +3,7 @@
 Composite GitHub Action for `metriccontract`. See [../docs/github-action.md](../docs/github-action.md).
 
 ```yaml
-- uses: emmy470/metriccontract/action@v0.2.1
+- uses: emmy470/metriccontract/action@v0.3.0
   with:
     config: metriccontract.yaml
     fail_on: breaking
@@ -16,7 +16,7 @@ Composite GitHub Action for `metriccontract`. See [../docs/github-action.md](../
 - uses: actions/checkout@v4
   with:
     fetch-depth: 0
-- uses: emmy470/metriccontract/action@v0.2.1
+- uses: emmy470/metriccontract/action@v0.3.0
   with:
     config: metriccontract.yaml
     changed: true
