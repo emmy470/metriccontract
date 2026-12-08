@@ -7,9 +7,62 @@ import html
 from ..models import CheckReport
 from .common import change_rows, summary_line
 
+STATUS_LABELS = {
+    "pass": "通过",
+    "drift": "漂移",
+    "new": "新增",
+    "missing": "缺失",
+    "error": "错误",
+}
+STATUS_ORDER = ("pass", "drift", "new", "missing", "error")
+SEVERITY_ORDER = ("breaking", "warn", "info")
+
 
 def render_html(report: CheckReport, *, title: str = "metriccontract report") -> str:
     rows = change_rows(report)
+    counts = report.counts()
+    total = sum(counts.values())
+    pass_rate = (counts["pass"] / total * 100) if total else 0.0
+    changes = report.change_counts
+    max_changes = max(changes.values(), default=0)
+
+    cards = "".join(
+        (
+            f"<div class='card {status}'>"
+            f"<div class='card-label'>{html.escape(STATUS_LABELS[status])}</div>"
+            f"<div class='card-value'>{counts[status]}</div>"
+            "</div>"
+        )
+        for status in STATUS_ORDER
+    )
+    status_segments = "".join(
+        f"<i class='seg {status}' style='width:{(counts[status] / total * 100) if total else 0:.2f}%'></i>"
+        for status in STATUS_ORDER
+        if counts[status]
+    )
+    severity_rows = "".join(
+        (
+            f"<div class='severity-row'>"
+            f"<span class='sev {severity}'>{severity.upper()}</span>"
+            f"<span class='bar-line'><i class='sev-bar {severity}' "
+            f"style='width:{(changes[severity] / max_changes * 100) if max_changes else 0:.2f}%'></i></span>"
+            f"<b>{changes[severity]}</b>"
+            "</div>"
+        )
+        for severity in SEVERITY_ORDER
+    )
+    metric_rows = "\n".join(
+        (
+            "<tr>"
+            f"<td>{html.escape(item.metric)}</td>"
+            f"<td><span class='status {item.status}'>{html.escape(STATUS_LABELS[item.status])}</span></td>"
+            f"<td>{len(item.diff.changes) if item.diff else 0}</td>"
+            f"<td>{html.escape(item.source or '')}</td>"
+            f"<td>{html.escape(item.message or '')}</td>"
+            "</tr>"
+        )
+        for item in report.items
+    )
     table_rows = "\n".join(
         "<tr>"
         f"<td>{html.escape(row['metric'])}</td>"
@@ -22,7 +75,9 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
         for row in rows
     )
     if not table_rows:
-        table_rows = "<tr><td colspan='6' class='ok'>✅ 未发现口径漂移</td></tr>"
+        table_rows = "<tr><td colspan='6' class='ok'>✅ 未发现字段级口径漂移</td></tr>"
+    if not metric_rows:
+        metric_rows = "<tr><td colspan='5' class='ok'>未发现已登记指标</td></tr>"
     issues = ""
     if report.scan_issues:
         issues = (
@@ -48,7 +103,23 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
     body {{ font: 14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
             color:var(--fg); background:var(--bg); max-width: 1180px; margin: 40px auto; padding: 0 20px; }}
     h1 {{ margin-bottom: 4px; }}
-    .summary {{ color: var(--muted); margin-bottom: 24px; }}
+    .summary {{ color: var(--muted); margin-bottom: 18px; }}
+    .cards {{ display:grid; grid-template-columns:repeat(5, minmax(100px, 1fr)); gap:10px; margin:18px 0; }}
+    .card {{ border-radius:10px; padding:12px 14px; color:#fff; }}
+    .card-label {{ font-size:12px; opacity:.9; }}
+    .card-value {{ font-size:28px; font-weight:700; line-height:1.15; }}
+    .card.pass {{ background:#1a7f37; }} .card.drift {{ background:#cf222e; }}
+    .card.new {{ background:#0969da; }} .card.missing {{ background:#9a6700; }}
+    .card.error {{ background:#6e7781; }}
+    .bar {{ display:flex; height:18px; overflow:hidden; border-radius:9px; margin:8px 0 18px; background:var(--line); }}
+    .seg {{ display:block; height:100%; }} .seg.pass {{ background:#1a7f37; }}
+    .seg.drift {{ background:#cf222e; }} .seg.new {{ background:#0969da; }}
+    .seg.missing {{ background:#9a6700; }} .seg.error {{ background:#6e7781; }}
+    .severity-row {{ display:grid; grid-template-columns:90px 1fr 34px; align-items:center; gap:10px; margin:7px 0; }}
+    .severity-row b {{ text-align:right; }}
+    .bar-line {{ display:block; height:10px; background:var(--line); border-radius:5px; overflow:hidden; }}
+    .bar-line i {{ display:block; height:100%; }} .sev-bar.breaking {{ background:#cf222e; }}
+    .sev-bar.warn {{ background:#9a6700; }} .sev-bar.info {{ background:#0969da; }}
     table {{ border-collapse: collapse; width: 100%; }}
     th, td {{ border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }}
     th {{ background: color-mix(in srgb, var(--bg) 85%, var(--fg)); }}
@@ -58,12 +129,29 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
     .warn {{ background:#fff8c5; color:#9a6700; }}
     .info {{ background:#ddf4ff; color:#0969da; }}
     .ok {{ color:#1a7f37; text-align:center; }}
+    .status {{ display:inline-block; padding:1px 7px; border-radius:10px; font-size:12px; font-weight:600; }}
+    .status.pass {{ background:#dafbe1; color:#1a7f37; }} .status.drift {{ background:#ffebe9; color:#cf222e; }}
+    .status.new {{ background:#ddf4ff; color:#0969da; }} .status.missing {{ background:#fff8c5; color:#9a6700; }}
+    .status.error {{ background:#eaeef2; color:#57606a; }}
     code {{ background: color-mix(in srgb, var(--bg) 88%, var(--fg)); padding:1px 4px; border-radius:4px; }}
   </style>
 </head>
 <body>
   <h1>metriccontract — 指标口径检查</h1>
   <div class="summary">{html.escape(summary_line(report))}</div>
+  <h2>口径健康概览</h2>
+  <div class="cards">{cards}</div>
+  <h2>指标状态分布</h2>
+  <div class="summary">通过率 {pass_rate:.0f}% · 共 {total} 个指标</div>
+  <div class="bar">{status_segments}</div>
+  <h2>字段变更等级</h2>
+  {severity_rows}
+  <h2>指标状态</h2>
+  <table>
+    <thead><tr><th>指标</th><th>状态</th><th>变更数</th><th>SQL 来源</th><th>说明</th></tr></thead>
+    <tbody>{metric_rows}</tbody>
+  </table>
+  <h2>字段级差异</h2>
   <table>
     <thead><tr><th>指标</th><th>字段</th><th>等级</th><th>变更前</th><th>变更后</th><th>说明</th></tr></thead>
     <tbody>{table_rows}</tbody>

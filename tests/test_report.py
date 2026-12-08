@@ -77,6 +77,9 @@ class ReportTest(unittest.TestCase):
         output = render_html(sample_report())
         self.assertIn("<!doctype html>", output)
         self.assertIn("<style>", output)
+        self.assertIn("口径健康概览", output)
+        self.assertIn("指标状态分布", output)
+        self.assertIn("通过率 0%", output)
         self.assertNotIn("http://", output)
         self.assertNotIn("https://", output)
 

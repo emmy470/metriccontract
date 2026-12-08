@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: emmy470/metriccontract/action@v0.3.0
+      - uses: emmy470/metriccontract/action@v0.4.0
         with:
           config: metriccontract.yaml
           comment: true
@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: emmy470/metriccontract/action@v0.3.0
+      - uses: emmy470/metriccontract/action@v0.4.0
         with:
           config: metriccontract.yaml
           changed: true

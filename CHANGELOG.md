@@ -2,6 +2,45 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.4.0] - 2026-12-08
+
+### Added
+
+- Add one-click default contract generation in the desktop app. A standalone
+  user can import SQL files or directories, confirm a suggested
+  `metriccontract.yaml` path, and immediately run checks without preparing a
+  contract by hand.
+- Add a visual health dashboard to the desktop app: status cards, a stacked
+  metric-status bar, severity bars, pass rate, and drift/missing counts.
+- Add visual summary cards, status distribution, metric status table, and
+  severity bars to the standalone HTML report.
+- Add the `metriccontract` vector/raster mark, README logo, desktop window
+  icon, and multi-size Windows `.ico` for the single-file executable.
+
+### Changed
+
+- Extend contract initialization to accept multiple SQL files and directories
+  in one operation.
+- The GUI contract row now exposes `生成默认契约…`; running a check with a
+  missing contract and imported SQL offers to generate one automatically.
+- PyInstaller bundles the packaged logo asset and embeds the Windows icon.
+
+### Tests
+
+- 258 tests pass, including real Tkinter dashboard/default-contract coverage;
+  total coverage remains above the enforced 86% threshold.
+- `ruff check .`, `ruff format --check .`, and `mypy src` pass.
+
+### Upgrade
+
+- No fingerprint format or severity-rule change. Existing 0.3.x baselines
+  remain valid.
+
+### Artifacts
+
+- PyPI package `metriccontract 0.4.0`.
+- Windows x86_64 single-file executable attached to the v0.4.0 GitHub Release.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
