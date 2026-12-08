@@ -28,6 +28,12 @@ coverage combine
 coverage report --show-missing --fail-under=86
 ```
 
+GUI 界面测试需要本机 Tkinter；Linux CI 使用 `xvfb-run`：
+
+```bash
+METRICCONTRACT_RUN_GUI_TESTS=1 xvfb-run -a pytest tests/test_gui_ui.py -q
+```
+
 The test suite is also compatible with the standard library:
 
 ```bash

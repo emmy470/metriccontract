@@ -40,6 +40,9 @@ from .models import (
     Severity,
 )
 
+PathValue = str | Path
+PathOverride = PathValue | Iterable[PathValue]
+
 
 @dataclass
 class AcceptResult:
@@ -191,21 +194,31 @@ def _candidate_for_metric(
     return named[0]
 
 
+def _override_patterns(path_override: PathOverride) -> list[Path]:
+    values = [path_override] if isinstance(path_override, (str, Path)) else list(path_override)
+    patterns: list[Path] = []
+    for value in values:
+        override = Path(value)
+        if not override.is_absolute():
+            override = (Path.cwd() / override).resolve()
+        patterns.append(override)
+    if not patterns:
+        raise ScanError("导入的 SQL 路径为空")
+    return patterns
+
+
 def _scan_for_contract(
     contract: ContractConfig,
     *,
     base_dir: Path,
-    path_override: str | Path | None,
+    path_override: PathOverride | None,
     changed_only: bool,
     base_ref: str | None,
 ) -> tuple[ScanResult, frozenset[Path] | None]:
     defaults = contract.defaults
     exclude_paths = _exclusion_patterns(contract, "paths")
     if path_override is not None:
-        override = Path(path_override)
-        if not override.is_absolute():
-            override = (Path.cwd() / override).resolve()
-        patterns: list[str | Path] = [override]
+        patterns: list[str | Path] = list(_override_patterns(path_override))
     else:
         patterns = list(_contract_patterns(contract))
 
@@ -246,7 +259,7 @@ def _scan_for_contract(
 def check_contract(
     config_path: str | Path,
     *,
-    path_override: str | Path | None = None,
+    path_override: PathOverride | None = None,
     include_unregistered: bool = True,
     changed_only: bool = False,
     base_ref: str | None = None,
@@ -364,7 +377,7 @@ def check_contract(
 def accept_baselines(
     config_path: str | Path,
     *,
-    path_override: str | Path | None = None,
+    path_override: PathOverride | None = None,
     changed_only: bool = False,
     base_ref: str | None = None,
     metric_patterns: Iterable[str] = (),

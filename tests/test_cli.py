@@ -5,6 +5,8 @@ import os
 import unittest
 from unittest import mock
 
+from metriccontract.cli import _cmd_gui, main
+
 from .helpers import clean_git_environment, remove_scratch, run_cli, scratch_dir, write
 
 GMV_SQL = """
@@ -39,8 +41,42 @@ class CliTest(unittest.TestCase):
     def test_help_lists_commands(self) -> None:
         result = run_cli(["--help"], cwd=self.root)
         self.assertEqual(result.returncode, 0)
-        for command in ("init", "check", "accept", "diff", "report"):
+        for command in ("init", "check", "accept", "gui", "diff", "report"):
             self.assertIn(command, result.stdout)
+
+    def test_gui_help_lists_runtime_check(self) -> None:
+        result = run_cli(["gui", "--help"], cwd=self.root)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("--check-runtime", result.stdout)
+        self.assertIn("--path", result.stdout)
+
+    def test_no_arguments_opens_gui(self) -> None:
+        with mock.patch("metriccontract.cli._cmd_gui", return_value=0) as command:
+            self.assertEqual(main([]), 0)
+        args = command.call_args.args[0]
+        self.assertEqual(args.config, "metriccontract.yaml")
+        self.assertEqual(args.path, [])
+
+    def test_gui_runtime_check_reports_version(self) -> None:
+        result = run_cli(["gui", "--check-runtime"], cwd=self.root)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Tkinter", result.stdout)
+
+    def test_gui_command_reports_runtime_failure(self) -> None:
+        args = mock.Mock(check_runtime=True)
+        with mock.patch(
+            "metriccontract.gui.gui_runtime_check",
+            side_effect=RuntimeError("no display"),
+        ):
+            self.assertEqual(_cmd_gui(args), 2)
+
+    def test_gui_command_reports_start_failure(self) -> None:
+        args = mock.Mock(check_runtime=False, config="metriccontract.yaml", path=[])
+        with mock.patch(
+            "metriccontract.gui.run_gui",
+            side_effect=RuntimeError("no display"),
+        ):
+            self.assertEqual(_cmd_gui(args), 2)
 
     def test_init_empty_directory_has_friendly_message(self) -> None:
         result = run_cli(["init", "--path", "."], cwd=self.root)

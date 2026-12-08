@@ -2,6 +2,49 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.3.0] - 2026-12-08
+
+### Added
+
+- Add `metriccontract gui`, a local Tkinter desktop visualizer for selecting a
+  contract, importing one or more SQL files/directories, inspecting field-level
+  diffs, and confirming reviewed baseline updates.
+- Add `--check-runtime` for verifying the Tkinter runtime, plus repeatable
+  `--path` inputs for preloading SQL files or directories.
+- Allow `check_contract` and `accept_baselines` to scan multiple imported
+  paths in one run.
+- Add a headless GUI controller and UI smoke test covering drift rendering,
+  baseline confirmation, repeated checks, and standalone HTML export.
+
+### Changed
+
+- GUI baseline writes require a non-empty reason and only allow registered
+  metrics that have drift or a missing baseline; unregistered SQL metrics are
+  never auto-added.
+- GUI imports show missing registered metrics when the imported paths do not
+  cover their SQL, matching explicit path override semantics.
+- Re-running a check in the same window now clears previous result and diff
+  rows before repopulating the trees.
+- CI runs the Tkinter UI test under Xvfb, so the desktop layer participates in
+  the coverage gate.
+- The PyInstaller spec explicitly includes `metriccontract.gui`.
+
+### Tests
+
+- 253 tests pass, including the real Tkinter UI smoke test; total coverage is
+  88% with the enforced 86% threshold.
+- `ruff check .`, `ruff format --check .`, and `mypy src` pass.
+
+### Upgrade
+
+- No fingerprint format or severity-rule change. Existing baselines remain
+  valid.
+
+### Artifacts
+
+- PyPI package `metriccontract 0.3.0`.
+- Windows x86_64 single-file executable attached to the v0.3.0 GitHub Release.
+
 ## [0.2.1] - 2026-12-07
 
 ### Added

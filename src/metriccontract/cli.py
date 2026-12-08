@@ -88,6 +88,20 @@ def _build_parser() -> argparse.ArgumentParser:
     accept_parser.add_argument("--dry-run", action="store_true", help="只显示，不写文件")
     _add_changed_options(accept_parser)
 
+    gui_parser = subparsers.add_parser("gui", help="启动单窗口可视化检查与基线确认")
+    gui_parser.add_argument("--config", default="metriccontract.yaml", help="契约文件")
+    gui_parser.add_argument(
+        "--path",
+        action="append",
+        default=[],
+        help="预导入 SQL 文件或目录；可重复",
+    )
+    gui_parser.add_argument(
+        "--check-runtime",
+        action="store_true",
+        help="只检查 Tkinter 图形运行环境后退出",
+    )
+
     diff_parser = subparsers.add_parser("diff", help="比较两份指纹文件")
     diff_parser.add_argument("--base", required=True, help="基线指纹 YAML/JSON")
     diff_parser.add_argument("--head", required=True, help="新指纹 YAML/JSON")
@@ -328,15 +342,47 @@ def _cmd_accept(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_gui(args: argparse.Namespace) -> int:
+    try:
+        from .gui import gui_runtime_check, run_gui
+    except ImportError as exc:
+        print(f"错误: 当前 Python 未安装 Tkinter: {exc}", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
+    if args.check_runtime:
+        try:
+            version = gui_runtime_check()
+        except Exception as exc:
+            print(f"错误: 图形界面不可用: {exc}", file=sys.stderr)
+            return EXIT_CONFIG_ERROR
+        print(f"Tkinter {version} 可用")
+        return EXIT_OK
+    try:
+        return run_gui(args.config, args.path)
+    except Exception as exc:
+        print(f"错误: 启动图形界面失败: {exc}", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
-    args = parser.parse_args(argv)
+    args_list = list(argv) if argv is not None else sys.argv[1:]
+    if not args_list:
+        return _cmd_gui(
+            argparse.Namespace(
+                config="metriccontract.yaml",
+                path=[],
+                check_runtime=False,
+            )
+        )
+    args = parser.parse_args(args_list)
     if args.command == "init":
         return _cmd_init(args)
     if args.command == "check":
         return _cmd_check(args)
     if args.command == "accept":
         return _cmd_accept(args)
+    if args.command == "gui":
+        return _cmd_gui(args)
     if args.command == "diff":
         return _cmd_diff(args)
     if args.command == "report":
