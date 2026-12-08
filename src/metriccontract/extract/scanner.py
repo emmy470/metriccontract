@@ -110,12 +110,14 @@ def expand_sql_paths(
         elif candidate.is_file() and candidate.suffix.lower() == ".sql":
             found.add(candidate)
     return sorted(
-        path.resolve()
-        for path in found
-        if path.is_file()
-        and path.suffix.lower() == ".sql"
-        and not _is_ignored(path, root)
-        and not path_matches_patterns(path, exclude_paths, root=root)
+        {
+            path.resolve()
+            for path in found
+            if path.is_file()
+            and path.suffix.lower() == ".sql"
+            and not _is_ignored(path, root)
+            and not path_matches_patterns(path, exclude_paths, root=root)
+        }
     )
 
 
@@ -144,8 +146,9 @@ def scan_paths(
     dialect: str = "hive",
     timezone: str | None = None,
     currency: str | None = None,
+    deduplicate: bool = True,
 ) -> ScanResult:
-    """Scan SQL paths and return candidates plus non-fatal parse issues."""
+    """Scan SQL paths, optionally retaining every occurrence of an identical fingerprint."""
 
     root = Path(base_dir or Path.cwd()).resolve()
     dialect = validate_dialect(dialect)
@@ -154,7 +157,7 @@ def scan_paths(
         raise ScanError(f"没有找到 .sql 文件: {', '.join(str(item) for item in (paths or [root]))}")
 
     result = ScanResult(files_scanned=len(files))
-    seen: set[tuple[str, str, str, tuple[str, ...]]] = set()
+    seen: set[tuple[str, str]] = set()
     for path in files:
         source = _relative_source(path, root)
         try:
@@ -205,13 +208,11 @@ def scan_paths(
                     )
                 )
                 continue
+            if not deduplicate:
+                result.candidates.extend(candidates)
+                continue
             for candidate in candidates:
-                key = (
-                    candidate.source,
-                    candidate.fingerprint.metric,
-                    candidate.fingerprint.expression,
-                    candidate.fingerprint.filters,
-                )
+                key = (candidate.source, candidate.fingerprint.digest)
                 if key in seen:
                     continue
                 seen.add(key)

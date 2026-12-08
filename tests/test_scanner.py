@@ -70,6 +70,16 @@ class ScannerTest(unittest.TestCase):
         result = scan_paths([self.root], base_dir=self.root)
         self.assertEqual(len(result.candidates), 1)
 
+    def test_same_alias_and_expression_can_have_different_models(self) -> None:
+        write(
+            self.root / "shared_alias.sql",
+            "SELECT SUM(amount) AS total FROM orders; SELECT SUM(amount) AS total FROM refunds;",
+        )
+        result = scan_paths([self.root], base_dir=self.root)
+        self.assertEqual(
+            [item.fingerprint.model for item in result.candidates], ["orders", "refunds"]
+        )
+
     def test_schema_ddl_is_ignored(self) -> None:
         write(self.root / "schema.sql", "CREATE TABLE t (id INT)")
         write(self.root / "metric.sql", "SELECT SUM(x) AS s FROM t")

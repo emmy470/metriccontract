@@ -68,6 +68,7 @@ class MetricConfig(BaseModel):
     name: str
     description: str | None = None
     source: str | None = None
+    sql_alias: str | None = None
     owner: str | None = None
     tags: list[str] = Field(default_factory=list)
     baseline: BaselineConfig | None = None

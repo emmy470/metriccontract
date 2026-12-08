@@ -99,15 +99,15 @@ pipx install "git+https://github.com/emmy470/metriccontract.git"
 
 Windows 10/11 x64 可直接下载单文件程序，无需安装 Python：
 
-- [下载 metriccontract-0.4.0-windows-x86_64.exe](https://github.com/emmy470/metriccontract/releases/download/v0.4.0/metriccontract-0.4.0-windows-x86_64.exe)
-- 文件大小：23.67 MiB（24,820,335 字节）
-- SHA256：`8c98c04d89c900caaa31d79b687d05e3d2bc0c61b09d5dbcd758de4626f307aa`
+- [下载 metriccontract-0.4.1-windows-x86_64.exe](https://github.com/emmy470/metriccontract/releases/download/v0.4.1/metriccontract-0.4.1-windows-x86_64.exe)
+- 文件大小：23.67 MiB（24,823,821 字节）
+- SHA256：`16ba507e5b6ec4f63fb95d5951638835c593f2c998a68a7029a4d202ab8cb4cc`
 
 ```powershell
-Get-FileHash .\metriccontract-0.4.0-windows-x86_64.exe -Algorithm SHA256
-.\metriccontract-0.4.0-windows-x86_64.exe --version
-.\metriccontract-0.4.0-windows-x86_64.exe gui --check-runtime
-.\metriccontract-0.4.0-windows-x86_64.exe check --config metriccontract.yaml
+Get-FileHash .\metriccontract-0.4.1-windows-x86_64.exe -Algorithm SHA256
+.\metriccontract-0.4.1-windows-x86_64.exe --version
+.\metriccontract-0.4.1-windows-x86_64.exe gui --check-runtime
+.\metriccontract-0.4.1-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
 该文件为未签名的 PyInstaller 单文件程序；如 Windows SmartScreen 提示未知发布者，请先核对 SHA256 再运行。
@@ -127,6 +127,10 @@ Get-FileHash .\metriccontract-0.4.0-windows-x86_64.exe -Algorithm SHA256
 ### 0.4.0 升级提示
 
 新增默认契约生成、可视化健康面板、LOGO 与单文件图标，不改变指纹格式；从 0.3.x 升级无需重建 baseline。
+
+### 0.4.1 升级提示
+
+修复同一 SQL 文件中带编号的同名指标误报缺失。保留原同名条目及自动生成记录的旧契约可直接复检。
 
 ### 从源码开发
 
@@ -388,7 +392,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: emmy470/metriccontract/action@v0.4.0
+      - uses: emmy470/metriccontract/action@v0.4.1
         with:
           config: metriccontract.yaml
           comment: true
@@ -402,7 +406,7 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-  - uses: emmy470/metriccontract/action@v0.4.0
+  - uses: emmy470/metriccontract/action@v0.4.1
     with:
       changed: true
       base_ref: ${{ github.event.pull_request.base.sha }}
@@ -501,7 +505,8 @@ dbt tests 验证数据质量；`metriccontract` 验证「指标定义本身是�
 - **v0.2.1**：已完成，基线自动接受、排除规则、仅检查变更文件。
 - **v0.3.0**：已完成，单程序可视化、文件导入、可视化 diff 与确认更新基线。
 - **v0.4.0**：已完成，默认契约、健康概览可视化、LOGO 与单文件图标。
-- **v0.4.1**：SARIF / JUnit、GitLab CI / pre-commit。
+- **v0.4.1**：已完成，修复同名指标误报缺失及基线匹配。
+- **后续**：SARIF / JUnit、GitLab CI / pre-commit。
 - **v1.0 候选**：CSV/Parquet 导出与仓库口径对比，连接「SQL 口径」与「结果口径」。
 
 ---

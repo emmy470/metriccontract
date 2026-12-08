@@ -185,7 +185,7 @@ metrics:
             self.root / "sql" / "b.sql",
             "SELECT SUM(amount) AS gmv_daily FROM demo_orders",
         )
-        scan = scan_paths([self.root / "sql"], base_dir=self.root)
+        scan = scan_paths([self.root / "sql"])
         contract = build_init_contract(
             scan,
             dialect="hive",
@@ -193,6 +193,75 @@ metrics:
         )
         names = [metric.name for metric in contract.metrics]
         self.assertEqual(names, ["gmv_daily", "gmv_daily_2"])
+        config_path = self.root / "out" / "metriccontract.yaml"
+        write_contract_file(config_path, contract)
+        self.assertEqual(check_contract(config_path).counts()["pass"], 2)
+        report = check_contract(config_path, path_override=self.sql)
+        self.assertEqual(
+            {item.metric: item.status for item in report.items},
+            {"gmv_daily": "missing", "gmv_daily_2": "pass"},
+        )
+
+    def test_same_file_aliases_follow_their_baselines_after_reordering(self) -> None:
+        gross = SQL.replace("paid_amount", "order_amount")
+        path = self.root / "metriccontract.yaml"
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                write(self.sql, SQL + gross)
+                contract, _ = init_from_path(self.sql, dialect="hive", output_path=path)
+                if legacy:
+                    for metric in contract.metrics:
+                        metric.sql_alias = None
+                write_contract_file(path, contract)
+                self.assertEqual(check_contract(path).counts()["pass"], 2)
+
+                write(self.sql, gross.replace("order_amount", "gross_amount") + SQL)
+                items = {item.metric: item for item in check_contract(path).items}
+                self.assertEqual(items["gmv_daily"].status, "pass")
+                self.assertEqual(items["gmv_daily_2"].status, "drift")
+                diff = items["gmv_daily_2"].diff
+                assert diff is not None
+                self.assertEqual(diff.metric, "gmv_daily_2")
+                self.assertEqual(diff.changes[0].after, "SUM(gross_amount)")
+
+                result = accept_baselines(path, metric_patterns=["gmv_daily_2"])
+                self.assertEqual(result.updated, ["gmv_daily_2"])
+                second_metric = load_contract(path).metric("gmv_daily_2")
+                assert second_metric is not None
+                self.assertEqual(second_metric.sql_alias, "gmv_daily")
+                self.assertEqual(check_contract(path).counts()["pass"], 2)
+
+                write(self.sql, gross.replace("order_amount", "gross_amount"))
+                items = {item.metric: item.status for item in check_contract(path).items}
+                self.assertEqual(items, {"gmv_daily": "missing", "gmv_daily_2": "pass"})
+
+    def test_same_file_aliases_can_converge_on_the_same_fingerprint(self) -> None:
+        write(self.sql, SQL + SQL.replace("paid_amount", "order_amount"))
+        path = self.root / "metriccontract.yaml"
+        contract, _ = init_from_path(self.sql, dialect="hive", output_path=path)
+        write_contract_file(path, contract)
+        write(self.sql, SQL + SQL)
+        items = {item.metric: item.status for item in check_contract(path).items}
+        self.assertEqual(items, {"gmv_daily": "pass", "gmv_daily_2": "drift"})
+
+    def test_generated_suffix_and_sql_alias_can_share_the_same_name(self) -> None:
+        numbered = SQL.replace("gmv_daily", "gmv_daily_2")
+        gross = SQL.replace("paid_amount", "order_amount")
+        write(self.sql, SQL + gross + numbered)
+        path = self.root / "metriccontract.yaml"
+        contract, _ = init_from_path(self.sql, dialect="hive", output_path=path)
+        self.assertEqual(
+            [metric.name for metric in contract.metrics],
+            ["gmv_daily", "gmv_daily_2", "gmv_daily_2_2"],
+        )
+        write_contract_file(path, contract)
+        self.assertEqual(check_contract(path).counts()["pass"], 3)
+
+        write(self.sql, SQL + numbered)
+        items = {item.metric: item.status for item in check_contract(path).items}
+        self.assertEqual(
+            items, {"gmv_daily": "pass", "gmv_daily_2": "missing", "gmv_daily_2_2": "pass"}
+        )
 
     def test_init_from_directory_and_file(self) -> None:
         contract, _ = init_from_path(

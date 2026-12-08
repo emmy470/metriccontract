@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.4.1] - 2026-12-08
+
+### Fixed
+
+- Match numbered contract entries to the original SQL alias, so definitions
+  that share an alias in one file are checked independently.
+- Pair checks and baseline updates with the same SQL definition. Matching
+  fingerprints are paired first to preserve the association after reordering.
+- Preserve candidates with distinct fingerprints even when their aliases,
+  expressions, and filters match.
+
+Existing generated contracts can be reused when the original entries and their
+generation metadata are intact. New contracts record the original `sql_alias`
+for numbered entries.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added

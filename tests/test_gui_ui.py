@@ -127,6 +127,8 @@ class GuiUiTest(unittest.TestCase):
     def test_missing_contract_can_be_generated_from_imported_sql(self) -> None:
         standalone = self.root / "standalone"
         shutil.copytree(self.demo / "sql", standalone / "sql")
+        with (standalone / "sql" / "ads_gmv_daily.sql").open("a", encoding="utf-8") as handle:
+            handle.write("\nSELECT SUM(order_amount) AS gmv_daily FROM demo_orders;\n")
         app = MetricContractApp(
             self.window,
             config_path=standalone / "metriccontract.yaml",
@@ -141,7 +143,8 @@ class GuiUiTest(unittest.TestCase):
             app.run_check()
         self.assertTrue((standalone / "sql" / "metriccontract.yaml").is_file())
         self.assertEqual({row.status for row in app.rows.values()}, {"pass"})
-        self.assertEqual(len(app.rows), 4)
+        self.assertIn("gmv_daily_2", {row.metric for row in app.rows.values()})
+        self.assertEqual(len(app.rows), 5)
 
 
 if __name__ == "__main__":

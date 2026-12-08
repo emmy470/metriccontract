@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "metriccontract"
-version = "0.4.0"
+version = "0.4.1"
 description = "Unit tests for metric definitions: fingerprint SQL semantics and catch silent metric drift."
 readme = "README.md"
 requires-python = ">=3.11"

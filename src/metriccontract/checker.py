@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
@@ -42,6 +43,7 @@ from .models import (
 
 PathValue = str | Path
 PathOverride = PathValue | Iterable[PathValue]
+_INIT_BASELINE_REASON = "init 自动生成，需人工确认"
 
 
 @dataclass
@@ -67,6 +69,16 @@ def _normalized_baseline(
     return normalize_fingerprint(value, dialect=dialect)
 
 
+def _contract_baselines(contract: ContractConfig) -> dict[str, MetricFingerprint]:
+    return {
+        metric.name: _normalized_baseline(
+            metric.baseline.fingerprint, name=metric.name, dialect=contract.defaults.dialect
+        )
+        for metric in contract.metrics
+        if metric.baseline is not None
+    }
+
+
 def _missing_diff(name: str, baseline: MetricFingerprint) -> MetricDiff:
     return MetricDiff(
         metric=name,
@@ -87,7 +99,7 @@ def _missing_diff(name: str, baseline: MetricFingerprint) -> MetricDiff:
 def _new_diff(name: str, candidate: MetricFingerprint | None) -> MetricDiff:
     return MetricDiff(
         metric=name,
-        head_digest=candidate.digest if candidate else None,
+        head_digest=candidate.model_copy(update={"metric": name}).digest if candidate else None,
         new_metric=True,
         changes=[
             FieldChange(
@@ -157,7 +169,7 @@ def _metric_in_changed_scope(
     if metric.source:
         return _path_key(resolve_path(base_dir, metric.source)) in changed_keys
     return any(
-        candidate.fingerprint.metric == metric.name
+        candidate.fingerprint.metric == (metric.sql_alias or metric.name)
         and _path_key(resolve_path(base_dir, candidate.source)) in changed_keys
         for candidate in candidates
     )
@@ -173,25 +185,86 @@ def _contract_patterns(contract: ContractConfig) -> list[str]:
     return patterns
 
 
-def _candidate_for_metric(
-    metric: MetricConfig,
+def _numbered_name_base(name: str) -> str | None:
+    base, _, suffix = name.rpartition("_")
+    if base and suffix.isascii() and suffix.isdecimal() and suffix[0] != "0" and suffix != "1":
+        return base
+    return None
+
+
+def _legacy_sql_alias(metric: MetricConfig) -> str | None:
+    if metric.sql_alias or not metric.source:
+        return None
+    if metric.baseline and metric.baseline.reason == _INIT_BASELINE_REASON:
+        return _numbered_name_base(metric.name)
+    prefix = f"自动发现：{metric.source}:"
+    description = metric.description or ""
+    if description.startswith(prefix) and description[len(prefix) :].isdecimal():
+        return _numbered_name_base(metric.name)
+    return None
+
+
+def _match_candidates(
+    contract: ContractConfig,
     candidates: list[Candidate],
     *,
     base_dir: Path,
-) -> Candidate | None:
-    named = [item for item in candidates if item.fingerprint.metric == metric.name]
-    if not named:
-        return None
-    if not metric.source:
-        return named[0]
-    expected = resolve_path(base_dir, metric.source)
-    for item in named:
-        candidate_path = resolve_path(base_dir, item.source)
-        if candidate_path == expected:
-            return item
-    # A path override can change the display root; matching by name is still
-    # preferable to falsely reporting a metric as missing.
-    return named[0]
+    baselines: dict[str, MetricFingerprint],
+) -> dict[str, Candidate]:
+    """Assign each SQL occurrence once, keeping unchanged baselines paired first."""
+
+    by_alias: dict[str, list[Candidate]] = defaultdict(list)
+    by_source: dict[tuple[str, str], list[Candidate]] = defaultdict(list)
+    digests: dict[int, str] = {}
+    for candidate in candidates:
+        alias = candidate.fingerprint.metric
+        source = _path_key(resolve_path(base_dir, candidate.source))
+        by_alias[alias].append(candidate)
+        by_source[source, alias].append(candidate)
+        digests[id(candidate)] = candidate.fingerprint.model_copy(update={"metric": ""}).digest
+
+    scoped: dict[str, list[Candidate]] = {}
+    fallback: dict[str, list[Candidate]] = {}
+    registered_names = {metric.name for metric in contract.metrics}
+    for metric in contract.metrics:
+        alias = metric.sql_alias or metric.name
+        if metric.source:
+            source = _path_key(resolve_path(base_dir, metric.source))
+            options = by_source[source, alias]
+            legacy_alias = _legacy_sql_alias(metric)
+            if legacy_alias is not None and legacy_alias in registered_names:
+                options = options + by_source[source, legacy_alias]
+            if options:
+                scoped[metric.name] = options
+        if (
+            metric.name not in scoped
+            and (not metric.source or alias == metric.name)
+            and alias in by_alias
+        ):
+            fallback[metric.name] = by_alias[alias]
+
+    baseline_digests = {
+        name: baseline.model_copy(update={"metric": ""}).digest
+        for name, baseline in baselines.items()
+        if name in scoped or name in fallback
+    }
+    matches: dict[str, Candidate] = {}
+    available = set(digests)
+    for pool in (scoped, fallback):
+        for exact in (True, False):
+            names = sorted(pool, key=lambda name: len(pool[name])) if exact else pool
+            for name in names:
+                if name in matches:
+                    continue
+                for candidate in pool[name]:
+                    key = id(candidate)
+                    if key in available and (
+                        not exact or digests[key] == baseline_digests.get(name)
+                    ):
+                        matches[name] = candidate
+                        available.remove(key)
+                        break
+    return matches
 
 
 def _override_patterns(path_override: PathOverride) -> list[Path]:
@@ -240,6 +313,7 @@ def _scan_for_contract(
             dialect=defaults.dialect,
             timezone=defaults.timezone,
             currency=defaults.currency,
+            deduplicate=False,
         )
         return scan, changed
 
@@ -251,6 +325,7 @@ def _scan_for_contract(
             dialect=defaults.dialect,
             timezone=defaults.timezone,
             currency=defaults.currency,
+            deduplicate=False,
         ),
         None,
     )
@@ -297,12 +372,14 @@ def check_contract(
         scanned_files=scan.files_scanned,
         fail_on=contract.fail_on,
     )
-    dialect = contract.defaults.dialect
+    baselines = _contract_baselines(contract)
+    matches = _match_candidates(contract, scan.candidates, base_dir=base_dir, baselines=baselines)
 
-    registered: set[str] = set()
+    registered = {metric.name for metric in contract.metrics}
+    registered.update(metric.sql_alias for metric in contract.metrics if metric.sql_alias)
+    registered.update(candidate.fingerprint.metric for candidate in matches.values())
     excluded: list[str] = []
     for metric in contract.metrics:
-        registered.add(metric.name)
         if _metric_is_excluded(metric, contract=contract, base_dir=base_dir):
             excluded.append(metric.name)
             continue
@@ -313,8 +390,9 @@ def check_contract(
             changed=changed,
         ):
             continue
-        candidate = _candidate_for_metric(metric, scan.candidates, base_dir=base_dir)
-        if metric.baseline is None:
+        candidate = matches.get(metric.name)
+        baseline = baselines.get(metric.name)
+        if baseline is None:
             report.items.append(
                 CheckItem(
                     metric=metric.name,
@@ -325,11 +403,6 @@ def check_contract(
                 )
             )
             continue
-        baseline = _normalized_baseline(
-            metric.baseline.fingerprint,
-            name=metric.name,
-            dialect=dialect,
-        )
         if candidate is None:
             report.items.append(
                 CheckItem(
@@ -341,7 +414,8 @@ def check_contract(
                 )
             )
             continue
-        diff = compare_fingerprints(baseline, candidate.fingerprint, rules=metric.severity)
+        head = candidate.fingerprint.model_copy(update={"metric": metric.name})
+        diff = compare_fingerprints(baseline, head, rules=metric.severity)
         status: Literal["pass", "drift"] = "drift" if diff.has_warn_or_breaking else "pass"
         report.items.append(
             CheckItem(
@@ -415,6 +489,8 @@ def accept_baselines(
         raise ScanError(f"扫描存在错误，拒绝写回基线: {first.source}:{first.line} {first.message}")
 
     dialect = contract.defaults.dialect
+    baselines = _contract_baselines(contract)
+    matches = _match_candidates(contract, scan.candidates, base_dir=base_dir, baselines=baselines)
     updated: list[str] = []
     added: list[str] = []
     skipped_missing: list[str] = []
@@ -434,7 +510,7 @@ def accept_baselines(
         ):
             skipped_out_of_scope += 1
             continue
-        candidate = _candidate_for_metric(metric, scan.candidates, base_dir=base_dir)
+        candidate = matches.get(metric.name)
         if candidate is None:
             if metric.baseline is not None:
                 skipped_missing.append(metric.name)
@@ -444,17 +520,11 @@ def accept_baselines(
             name=metric.name,
             dialect=dialect,
         )
-        previous = (
-            _normalized_baseline(
-                metric.baseline.fingerprint,
-                name=metric.name,
-                dialect=dialect,
-            )
-            if metric.baseline is not None
-            else None
-        )
+        previous = baselines.get(metric.name)
         if previous is not None and previous.digest == current.digest:
             continue
+        if candidate.fingerprint.metric != metric.name and metric.sql_alias is None:
+            metric.sql_alias = candidate.fingerprint.metric
         metric.baseline = BaselineConfig(
             fingerprint=current,
             recorded_at=date.today().isoformat(),
@@ -519,7 +589,8 @@ def build_init_contract(
         scan.candidates,
         key=lambda item: (item.source, item.line, item.fingerprint.metric),
     ):
-        name = _unique_name(candidate.fingerprint.metric, used)
+        alias = candidate.fingerprint.metric
+        name = _unique_name(alias, used)
         fingerprint = candidate.fingerprint
         if name != fingerprint.metric:
             fingerprint = fingerprint.model_copy(update={"metric": name})
@@ -529,10 +600,11 @@ def build_init_contract(
                 name=name,
                 description=f"自动发现：{source}:{candidate.line}",
                 source=source,
+                sql_alias=alias if name != alias or _numbered_name_base(name) else None,
                 baseline=BaselineConfig(
                     fingerprint=fingerprint,
                     recorded_at=date.today().isoformat(),
-                    reason="init 自动生成，需人工确认",
+                    reason=_INIT_BASELINE_REASON,
                 ),
             )
         )

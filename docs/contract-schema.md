@@ -40,10 +40,15 @@ exclude:
 | `name` | string | 是 | 全局唯一指标名 |
 | `description` | string | 否 | 业务解释 |
 | `source` | string | 否 | SQL 文件路径（相对契约文件）；比 `sql_paths` 更精确 |
+| `sql_alias` | string | 否 | SQL 中抽取出的别名或派生名，省略时通常使用 `name` |
 | `owner` | string | 否 | 负责人或团队 |
 | `tags` | list[string] | 否 | 自定义标签 |
 | `baseline` | object | 否 | 缺失表示「新增指标」，`check` 输出 `info` |
 | `severity` | object | 否 | 覆盖字段级默认等级 |
+
+同一 SQL 文件内有多处同名指标时，自动生成的契约用编号区分 `name`，并用 `sql_alias` 记录抽取到的名称。
+检查和基线写回优先在 `source` 内匹配完整指纹，其余同名候选按契约和 SQL 中的出现顺序一一配对。
+旧契约保留原同名指标条目及自动生成的描述或首次登记说明时，可直接检查带编号的指标。
 
 ## baseline
 
