@@ -17,19 +17,21 @@ from tkinter import font as tkfont
 from typing import Literal, TypeVar
 
 from . import __version__
+from .baseline_review import BaselinePreview
 from .checker import AcceptResult
 from .config import ContractConfig
-from .errors import MetricContractError
+from .errors import MetricContractError, StaleCheckError
 from .extract.scanner import ScanResult
 from .gui_dashboard import (
     SEVERITY_COLORS,
+    SEVERITY_LABELS,
     STATUS_COLORS,
     STATUS_LABELS,
     STATUS_ORDER,
     DashboardData,
     build_dashboard,
 )
-from .gui_model import GuiController, MetricRow, build_metric_rows
+from .gui_model import GuiController, MetricRow, build_metric_rows, format_metric_diff
 from .models import CheckItem, CheckReport, FieldChange
 from .report import render_html
 from .report.common import format_value
@@ -43,6 +45,8 @@ ACCENT = "#1558a7"
 FOCUS = "#2876cf"
 BEFORE = "#f4f6fa"
 AFTER = "#ecf5ff"
+ALL_STATUSES = "全部状态"
+ALL_SEVERITIES = "全部等级"
 
 _Result = TypeVar("_Result")
 
@@ -101,7 +105,7 @@ class MetricContractApp:
         self.controller = GuiController(
             self._input_path(config_path), tuple(self._input_path(path) for path in paths)
         )
-        self.imported_paths = [str(path) for path in self.controller.paths]
+        self.imported_paths = list(dict.fromkeys(str(path) for path in self.controller.paths))
         self.rows: dict[str, MetricRow] = {}
         self.items_by_metric: dict[str, CheckItem] = {}
         self.report: CheckReport | None = None
@@ -110,8 +114,12 @@ class MetricContractApp:
         self._changes: list[FieldChange] = []
         self._busy = False
         self._writing = False
+        self._result_stale = False
         self._initial_check_id: str | None = None
         self._poll_id: str | None = None
+        self._scope_id: str | None = None
+        self._scope_revision = 0
+        self._scope_task: tuple[int, Future[int | None]] | None = None
         self._scale = max(1.0, self.root.winfo_fpixels("1i") / 96)
         self._icon_image = _set_window_icon(root)
 
@@ -120,6 +128,10 @@ class MetricContractApp:
         self.summary_var = tk.StringVar(root, value="尚未运行检查")
         self.status_var = tk.StringVar(root, value="就绪")
         self.scope_var = tk.StringVar(root)
+        self.search_var = tk.StringVar(root)
+        self.status_filter_var = tk.StringVar(root, value=ALL_STATUSES)
+        self.severity_filter_var = tk.StringVar(root, value=ALL_SEVERITIES)
+        self.visible_count_var = tk.StringVar(root, value="显示 0 / 0")
         self.health_var = tk.StringVar(root, value="已判定项通过率 —")
         self.detail_title_var = tk.StringVar(root, value="请选择一项指标")
         self.source_var = tk.StringVar(root, value="—")
@@ -128,7 +140,10 @@ class MetricContractApp:
 
         self._build()
         self.contract_var.trace_add("write", self._on_inputs_changed)
+        for variable in (self.search_var, self.status_filter_var, self.severity_filter_var):
+            variable.trace_add("write", self._on_filter_changed)
         self.root.protocol("WM_DELETE_WINDOW", self._close)
+        self.root.bind("<Destroy>", self._cancel_on_destroy, add="+")
         if self.controller.config_path.is_file():
             self._initial_check_id = self.root.after(100, self.run_check)
 
@@ -265,7 +280,7 @@ class MetricContractApp:
         path_box.columnconfigure(0, weight=1)
         self.paths_list = tk.Listbox(
             path_box,
-            height=1,
+            height=2,
             width=1,
             borderwidth=0,
             highlightthickness=1,
@@ -281,17 +296,30 @@ class MetricContractApp:
             exportselection=False,
         )
         self.paths_list.grid(row=0, column=0, sticky="ew")
+        self.paths_list.bind("<<ListboxSelect>>", lambda _event: self._refresh_actions())
+        self.paths_list.bind("<Delete>", lambda _event: self._remove_selected_paths())
         path_scroll = ttk.Scrollbar(path_box, orient=tk.VERTICAL, command=self.paths_list.yview)
         path_scroll.grid(row=0, column=1, sticky="ns")
         path_x = ttk.Scrollbar(path_box, orient=tk.HORIZONTAL, command=self.paths_list.xview)
         path_x.grid(row=1, column=0, sticky="ew")
         self.paths_list.configure(yscrollcommand=path_scroll.set, xscrollcommand=path_x.set)
-        add_files = ttk.Button(contract_frame, text="导入文件…", command=self._import_sql_files)
-        add_dir = ttk.Button(contract_frame, text="导入目录…", command=self._import_sql_directory)
-        clear = ttk.Button(contract_frame, text="清空导入", command=self._clear_paths)
-        for column, button in enumerate((add_files, add_dir, clear), start=2):
+        imports = ttk.Frame(contract_frame, style="Panel.TFrame")
+        imports.grid(row=1, column=2, columnspan=3, sticky="ne", pady=(self._px(5), 0))
+        add_files = ttk.Button(imports, text="导入文件…", command=self._import_sql_files)
+        add_dir = ttk.Button(imports, text="导入目录…", command=self._import_sql_directory)
+        self.remove_paths_button = ttk.Button(
+            imports, text="移除选中", command=self._remove_selected_paths
+        )
+        self.clear_paths_button = ttk.Button(imports, text="清空导入", command=self._clear_paths)
+        for index, button in enumerate(
+            (add_files, add_dir, self.remove_paths_button, self.clear_paths_button)
+        ):
             button.grid(
-                row=1, column=column, padx=(self._px(7), 0), pady=(self._px(5), 0), sticky="new"
+                row=index // 2,
+                column=index % 2,
+                padx=(self._px(7), 0),
+                pady=(self._px(3) if index >= 2 else 0, 0),
+                sticky="ew",
             )
         ttk.Label(contract_frame, textvariable=self.scope_var, style="Muted.Panel.TLabel").grid(
             row=2, column=1, columnspan=4, sticky="w", pady=(self._px(3), 0)
@@ -303,7 +331,6 @@ class MetricContractApp:
             create,
             add_files,
             add_dir,
-            clear,
         )
 
     def _build_dashboard(self, outer: ttk.Frame) -> None:
@@ -353,13 +380,17 @@ class MetricContractApp:
 
         metrics = ttk.Frame(self.panes, padding=self._px(8), style="Panel.TFrame")
         metrics.columnconfigure(0, weight=1)
-        metrics.rowconfigure(1, weight=1)
-        ttk.Label(metrics, text="指标结果", style="Heading.Panel.TLabel").grid(
-            row=0, column=0, sticky="w", pady=(0, self._px(5))
+        metrics.rowconfigure(2, weight=1)
+        title = ttk.Frame(metrics, style="Panel.TFrame")
+        title.grid(row=0, column=0, sticky="ew", pady=(0, self._px(5)))
+        ttk.Label(title, text="指标结果", style="Heading.Panel.TLabel").pack(side=tk.LEFT)
+        ttk.Label(title, textvariable=self.visible_count_var, style="Muted.Panel.TLabel").pack(
+            side=tk.RIGHT
         )
+        self._build_filters(metrics)
         self.metric_tree = self._tree(
             metrics,
-            1,
+            2,
             "extended",
             (
                 ("metric", "指标", 145, "w"),
@@ -374,7 +405,7 @@ class MetricContractApp:
         for status, color in STATUS_COLORS.items():
             self.metric_tree.tag_configure(status, foreground=color)
         source_row = ttk.Frame(metrics, style="Panel.TFrame")
-        source_row.grid(row=2, column=0, sticky="ew", pady=(self._px(4), 0))
+        source_row.grid(row=3, column=0, sticky="ew", pady=(self._px(4), 0))
         source_row.columnconfigure(1, weight=1)
         ttk.Label(source_row, text="来源", style="Muted.Panel.TLabel").grid(
             row=0, column=0, padx=(0, self._px(6)), sticky="w"
@@ -382,14 +413,23 @@ class MetricContractApp:
         ttk.Entry(source_row, textvariable=self.source_var, state="readonly", width=1).grid(
             row=0, column=1, sticky="ew"
         )
+        self.copy_source_button = ttk.Button(source_row, text="复制来源", command=self._copy_source)
+        self.copy_source_button.grid(row=0, column=2, padx=(self._px(6), 0))
         self.panes.add(metrics, weight=2)
 
         details = ttk.Frame(self.panes, padding=self._px(8), style="Panel.TFrame")
         details.columnconfigure(1, weight=1)
         details.rowconfigure(1, weight=1)
-        ttk.Label(details, textvariable=self.detail_title_var, style="Heading.Panel.TLabel").grid(
-            row=0, column=0, columnspan=2, sticky="ew", pady=(0, self._px(5))
+        detail_header = ttk.Frame(details, style="Panel.TFrame")
+        detail_header.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, self._px(5)))
+        detail_header.columnconfigure(0, weight=1)
+        ttk.Label(
+            detail_header, textvariable=self.detail_title_var, style="Heading.Panel.TLabel", width=1
+        ).grid(row=0, column=0, sticky="ew")
+        self.copy_diff_button = ttk.Button(
+            detail_header, text="复制本指标差异", command=self._copy_diff
         )
+        self.copy_diff_button.grid(row=0, column=1, padx=(self._px(6), 0))
         fields = ttk.Frame(details, style="Panel.TFrame")
         fields.grid(row=1, column=0, sticky="nsew", padx=(0, self._px(7)))
         fields.columnconfigure(0, weight=1)
@@ -422,6 +462,26 @@ class MetricContractApp:
         self.panes.add(details, weight=3)
         self.panes.bind("<Map>", self._set_initial_split)
         self._show_change(None)
+
+    def _build_filters(self, parent: ttk.Frame) -> None:
+        filters = ttk.Frame(parent, style="Panel.TFrame")
+        filters.grid(row=1, column=0, sticky="ew", pady=(0, self._px(5)))
+        filters.columnconfigure(1, weight=1)
+        ttk.Label(filters, text="指标 / 来源", style="Muted.Panel.TLabel").grid(
+            row=0, column=0, padx=(0, self._px(5))
+        )
+        self.search_entry = ttk.Entry(filters, textvariable=self.search_var, width=10)
+        self.search_entry.grid(row=0, column=1, sticky="ew")
+        for column, (variable, values) in enumerate(
+            (
+                (self.status_filter_var, (ALL_STATUSES, *STATUS_LABELS.values())),
+                (self.severity_filter_var, (ALL_SEVERITIES, *SEVERITY_LABELS.values())),
+            ),
+            start=2,
+        ):
+            ttk.Combobox(
+                filters, textvariable=variable, values=values, width=8, state="readonly"
+            ).grid(row=0, column=column, padx=(self._px(5), 0))
 
     def _set_initial_split(self, _event: object) -> None:
         if self.panes.winfo_width() > 1:
@@ -528,7 +588,7 @@ class MetricContractApp:
         self.reason_entry = ttk.Entry(actions, textvariable=self.reason_var)
         self.reason_entry.grid(row=0, column=1, sticky="ew")
         self.accept_button = ttk.Button(
-            actions, text="接受选中基线…", command=self._accept_selected, state=tk.DISABLED
+            actions, text="预览并写回…", command=self._accept_selected, state=tk.DISABLED
         )
         self.export_button = ttk.Button(
             actions, text="导出 HTML…", command=self._export_html, state=tk.DISABLED
@@ -566,7 +626,6 @@ class MetricContractApp:
         if not path:
             return
         self.contract_var.set(path)
-        self.run_check()
 
     def _import_sql_files(self) -> None:
         if self._busy:
@@ -604,6 +663,18 @@ class MetricContractApp:
             self.imported_paths.clear()
             self._refresh_paths()
 
+    def _selected_path_indices(self) -> set[int]:
+        selected = self.paths_list.tk.call(str(self.paths_list), "curselection")
+        return {int(index) for index in self.paths_list.tk.splitlist(selected)}
+
+    def _remove_selected_paths(self) -> None:
+        if self._busy or not (selection := self._selected_path_indices()):
+            return
+        self.imported_paths = [
+            path for index, path in enumerate(self.imported_paths) if index not in selection
+        ]
+        self._refresh_paths()
+
     def _refresh_paths(self) -> None:
         self.paths_list.delete(0, tk.END)
         for path in self.imported_paths:
@@ -612,19 +683,66 @@ class MetricContractApp:
 
     def _on_inputs_changed(self, *_args: str) -> None:
         self._cancel_initial_check()
-        count = len(self.imported_paths)
-        self.scope_var.set(
-            f"扫描范围：仅扫描导入的 {count} 个路径"
-            if count
-            else "扫描范围：契约配置（未导入 SQL）"
-        )
-        self._clear_results()
-        self.summary_var.set("尚未运行检查")
-        self.status_var.set(
-            "就绪 · 没有契约时，可从导入的 SQL 生成默认契约。"
-            if count
-            else "就绪 · 请选择契约，或导入 SQL 创建契约。"
-        )
+        self._request_scope_count()
+        if self.report is not None:
+            self._mark_stale("契约或导入项已变更")
+        elif not self._busy:
+            self.summary_var.set("尚未运行检查")
+            self.status_var.set("就绪 · 可运行检查，或从导入的 SQL 生成默认契约。")
+        self._refresh_actions()
+
+    def _show_scope(self, files: int | None, *, failed: bool = False) -> None:
+        imported = len(self.imported_paths)
+        mode = f"仅检查导入项 · 已选 {imported} 个路径" if imported else "按完整契约检查"
+        count = str(files) if files is not None else "无法统计" if failed else "待统计"
+        self.scope_var.set(f"{mode}  ·  SQL 文件数：{count}")
+
+    def _cancel_scope_count(self) -> None:
+        if self._scope_id is not None:
+            self.root.after_cancel(self._scope_id)
+            self._scope_id = None
+
+    def _request_scope_count(self) -> None:
+        self._scope_revision += 1
+        self._show_scope(None)
+        self._cancel_scope_count()
+        self._scope_id = self.root.after(160, self._poll_scope_count)
+
+    def _poll_scope_count(self) -> None:
+        self._scope_id = None
+        task = self._scope_task
+        if task is not None and not task[1].done():
+            self._scope_id = self.root.after(50, self._poll_scope_count)
+            return
+        self._scope_task = None
+        if self._busy or (self.report is not None and not self._result_stale):
+            return
+        if task is not None and task[0] == self._scope_revision:
+            try:
+                self._show_scope(task[1].result())
+            except (MetricContractError, OSError, RuntimeError, ValueError):
+                self._show_scope(None, failed=True)
+            return
+        future: Future[int | None] = Future()
+        self._scope_task = (self._scope_revision, future)
+        try:
+            Thread(
+                target=_run_work, args=(self._controller().count_files, future), daemon=True
+            ).start()
+        except (OSError, RuntimeError, ValueError) as exc:
+            future.set_exception(exc)
+        self._scope_id = self.root.after(50, self._poll_scope_count)
+
+    def _mark_stale(self, reason: str) -> None:
+        self._result_stale = True
+        self.summary_var.set("上次结果 · 需重查")
+        self.status_var.set(f"{reason} · 请运行检查（F5）。")
+        self._refresh_actions()
+
+    def _cancel_on_destroy(self, event: tk.Event[tk.Misc]) -> None:
+        if event.widget is self.root:
+            self._cancel_scope_count()
+            self._cancel_initial_check()
 
     def _cancel_initial_check(self) -> None:
         if self._initial_check_id is not None:
@@ -636,6 +754,7 @@ class MetricContractApp:
             self.status_var.set("正在处理写入操作；完成后可关闭窗口。")
             return
         self._cancel_initial_check()
+        self._cancel_scope_count()
         if self._poll_id is not None:
             self.root.after_cancel(self._poll_id)
             self._poll_id = None
@@ -744,7 +863,7 @@ class MetricContractApp:
         self._set_text(self.issue_text, "正在扫描，完成后显示诊断。")
         self._start_work(
             controller.check,
-            partial(self._render_report, controller),
+            partial(self._render_report, controller, scope_revision=self._scope_revision),
             "正在扫描 SQL 并比较契约…",
             "检查失败",
             controller.config_path,
@@ -791,9 +910,13 @@ class MetricContractApp:
         try:
             result = future.result()
         except Exception as exc:
-            if self.report is None:
-                self.summary_var.set(failure_title)
-            self.status_var.set(f"{failure_title} · 请查看扫描诊断后重试。")
+            if isinstance(exc, StaleCheckError):
+                self._request_scope_count()
+                self._mark_stale("检查输入已变化或无法核对")
+            else:
+                if self.report is None:
+                    self.summary_var.set(failure_title)
+                self.status_var.set(f"{failure_title} · 请查看扫描诊断后重试。")
             self.issue_title_var.set("操作诊断 · 1 条")
             detail = f"{context_path}\n{exc}"
             self.issue_text.configure(height=2)
@@ -806,6 +929,7 @@ class MetricContractApp:
         self._busy = busy
         for control in (*self._input_controls, self.reason_entry):
             control.state(["disabled" if busy else "!disabled"])
+        self.paths_list.configure(state=tk.DISABLED if busy else tk.NORMAL)
         if busy:
             self.progress.grid()
             self.progress.start(25)
@@ -815,7 +939,13 @@ class MetricContractApp:
         self._refresh_actions()
 
     def _refresh_actions(self) -> None:
-        ready = not self._busy and self.report is not None
+        self.remove_paths_button.state(
+            ["!disabled" if not self._busy and self._selected_path_indices() else "disabled"]
+        )
+        self.clear_paths_button.state(
+            ["!disabled" if not self._busy and self.imported_paths else "disabled"]
+        )
+        ready = not self._busy and not self._result_stale and self.report is not None
         selected = [self.rows[iid] for iid in self.metric_tree.selection() if iid in self.rows]
         can_accept = (
             ready
@@ -826,14 +956,52 @@ class MetricContractApp:
         )
         self.accept_button.state(["!disabled" if can_accept else "disabled"])
         self.export_button.state(["!disabled" if ready else "disabled"])
+        current = self._selected_item()
+        self.copy_source_button.state(["!disabled" if current and current.source else "disabled"])
+        self.copy_diff_button.state(
+            ["!disabled" if current and current.diff and current.diff.changes else "disabled"]
+        )
 
-    def _render_report(self, controller: GuiController, report: CheckReport) -> None:
+    def _render_report(
+        self, controller: GuiController, report: CheckReport, *, scope_revision: int
+    ) -> None:
         self.controller = controller
         self.report = report
         rows = build_metric_rows(report)
         self.rows = {f"row-{index}": row for index, row in enumerate(rows)}
         self.items_by_metric = {item.metric: item for item in report.items}
+        self._render_filtered_rows(initial=True)
+        self._render_dashboard(report)
+        self._populate_issues()
+        if scope_revision != self._scope_revision:
+            self._request_scope_count()
+            self._mark_stale("契约或导入项已变更")
+            return
+        self._show_scope(report.scanned_files)
+        self.summary_var.set(f"扫描 {report.scanned_files} 个文件")
+        if report.has_error or report.unverified_items:
+            self.status_var.set("检查结束：存在未检查或无法判定的项目")
+        else:
+            self.status_var.set(f"检查完成：{len(report.items)} 个指标结果")
+
+    def _on_filter_changed(self, *_args: str) -> None:
+        self._render_filtered_rows()
+
+    def _render_filtered_rows(self, *, initial: bool = False) -> None:
+        query = self.search_var.get()
+        status = self.status_filter_var.get()
+        severity = self.severity_filter_var.get()
+        selected = self.metric_tree.selection()
+        self.metric_tree.delete(*self.metric_tree.get_children())
+        visible: list[str] = []
         for iid, row in self.rows.items():
+            if not row.matches(
+                query,
+                None if status == ALL_STATUSES else status,
+                None if severity == ALL_SEVERITIES else severity,
+            ):
+                continue
+            visible.append(iid)
             self.metric_tree.insert(
                 "",
                 tk.END,
@@ -847,32 +1015,25 @@ class MetricContractApp:
                 ),
                 tags=(row.status,),
             )
-        self.summary_var.set(f"扫描 {report.scanned_files} 个文件")
-        self._render_dashboard(report)
-        self._populate_issues()
-        first_accept = next(
-            (iid for iid, row in self.rows.items() if row.can_accept),
-            next(iter(self.rows), None),
-        )
-        if first_accept is not None:
-            self.metric_tree.selection_set(first_accept)
-            self.metric_tree.focus(first_accept)
-            self.metric_tree.see(first_accept)
-            self._on_metric_select()
-        else:
-            self.detail_title_var.set("没有符合契约的指标结果")
-            self._refresh_actions()
-        if report.has_error or report.unverified_items:
-            self.status_var.set("检查结束：存在未检查或无法判定的项目")
-        else:
-            self.status_var.set(f"检查完成：{len(report.items)} 个指标结果")
+        self.visible_count_var.set(f"显示 {len(visible)} / {len(self.rows)}")
+        visible_set = set(visible)
+        retained = tuple(iid for iid in selected if iid in visible_set)
+        if initial and visible:
+            retained = (next((iid for iid in visible if self.rows[iid].can_accept), visible[0]),)
+        if retained:
+            self.metric_tree.selection_set(*retained)
+            self.metric_tree.focus(retained[0])
+            self.metric_tree.see(retained[0])
+        self._on_metric_select()
 
     def _clear_results(self) -> None:
         self.metric_tree.delete(*self.metric_tree.get_children())
         self.rows.clear()
         self.items_by_metric.clear()
         self.report = None
+        self._result_stale = False
         self.dashboard_data = None
+        self.visible_count_var.set("显示 0 / 0")
         self._on_metric_select()
         for value in self.dashboard_cards.values():
             value.configure(text="—")
@@ -917,18 +1078,20 @@ class MetricContractApp:
         self._changes.clear()
         self._show_change(None)
         self._refresh_actions()
-        selection = self.metric_tree.selection()
-        row = self.rows.get(selection[0]) if selection else None
-        if row is None:
-            self.detail_title_var.set("请选择一项指标")
+        item = self._selected_item()
+        if item is None:
+            title = "请选择一项指标"
+            if self.report is not None and not self.metric_tree.get_children():
+                title = "没有符合筛选条件的指标" if self.rows else "没有指标结果"
+            self.detail_title_var.set(title)
             self.source_var.set("—")
             self.detail_message_var.set("运行检查后，选择指标与变更字段查看完整值。")
             return
+        row = self.rows[self.metric_tree.selection()[0]]
         self.detail_title_var.set(
             f"{row.metric}  ·  {row.status_label}  ·  {row.change_count} 处差异"
         )
         self.source_var.set(row.source or "无 SQL 来源")
-        item = self.items_by_metric[row.metric]
         if item.diff is None or not item.diff.changes:
             self.detail_message_var.set(row.message or "无字段差异。")
             return
@@ -944,6 +1107,25 @@ class MetricContractApp:
         self.detail_tree.selection_set("0")
         self.detail_tree.focus("0")
         self._show_change(self._changes[0])
+
+    def _selected_item(self) -> CheckItem | None:
+        selection = self.metric_tree.selection()
+        row = self.rows.get(selection[0]) if selection else None
+        return self.items_by_metric.get(row.metric) if row is not None else None
+
+    def _copy_text(self, text: str) -> None:
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+
+    def _copy_source(self) -> None:
+        item = self._selected_item()
+        if item is not None and item.source:
+            self._copy_text(item.source)
+
+    def _copy_diff(self) -> None:
+        item = self._selected_item()
+        if item is not None and (text := format_metric_diff(item)):
+            self._copy_text(text)
 
     def _on_field_select(self, _event: object | None = None) -> None:
         selected = self.detail_tree.selection()
@@ -982,7 +1164,7 @@ class MetricContractApp:
         self._set_text(self.issue_text, "\n".join(lines) if lines else "无扫描问题。")
 
     def _accept_selected(self) -> None:
-        if self._busy or self.report is None or self.report.has_error:
+        if self._busy or self._result_stale or self.report is None or self.report.has_error:
             return
         selection = self.metric_tree.selection()
         selected = [self.rows[iid] for iid in selection if iid in self.rows]
@@ -1001,28 +1183,74 @@ class MetricContractApp:
         if not reason:
             messagebox.showwarning("缺少原因", "请填写变更原因。", parent=self.root)
             return
-        names = [row.metric for row in selected]
-        preview = "\n".join(
-            f"• {row.metric}（{row.status_label}，{row.change_count} 项）" for row in selected
-        )
-        confirmed = messagebox.askyesno(
-            "确认写回基线",
-            f"将接受以下 {len(names)} 个指标：\n\n{preview}\n\n"
-            f"原因：{reason}\n"
-            f"契约：{self.controller.config_path}\n\n"
-            "该操作会重写 YAML，提交前请检查 diff。继续？",
-            parent=self.root,
-        )
-        if not confirmed:
+        controller = self.controller
+        try:
+            preview = controller.prepare_accept([row.metric for row in selected], reason)
+        except StaleCheckError as exc:
+            self._mark_stale("契约或导入项已变更")
+            messagebox.showwarning("不能写回", str(exc), parent=self.root)
+            return
+        except MetricContractError as exc:
+            messagebox.showwarning("不能写回", str(exc), parent=self.root)
+            return
+        if not self._confirm_preview(preview):
+            return
+        if (
+            self._busy
+            or self._result_stale
+            or self.report is None
+            or self.controller is not controller
+        ):
             return
         self._start_work(
-            partial(self.controller.accept, names, reason),
+            partial(controller.write_preview, preview),
             self._on_accept,
             "正在复核并写回选中基线…",
             "写回失败",
             self.controller.config_path,
             writing=True,
         )
+
+    def _confirm_preview(self, preview: BaselinePreview) -> bool:
+        confirmed = False
+        dialog = tk.Toplevel(self.root)
+        dialog.title("复核基线变更")
+        dialog.transient(self.root)
+        width = min(self._px(820), self.root.winfo_screenwidth() - self._px(60))
+        height = min(self._px(550), self.root.winfo_screenheight() - self._px(110))
+        dialog.geometry(f"{width}x{height}")
+        panel = ttk.Frame(dialog, padding=self._px(12))
+        panel.pack(fill=tk.BOTH, expand=True)
+        panel.columnconfigure(0, weight=1)
+        panel.rowconfigure(1, weight=1)
+        total = len(preview.updated) + len(preview.added)
+        ttk.Label(
+            panel,
+            text=f"将写回 {total} 个选中指标。写回前复核文件并保存原始备份；YAML 的排版和注释可能改变。",
+            wraplength=width - self._px(30),
+            justify=tk.LEFT,
+        ).grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, self._px(8)))
+        changes = self._text_panel(panel, 1, SURFACE, height=12, sticky="nsew")
+        self._set_text(changes, preview.details)
+
+        def approve() -> None:
+            nonlocal confirmed
+            confirmed = True
+            dialog.destroy()
+
+        actions = ttk.Frame(panel)
+        actions.grid(row=2, column=0, columnspan=2, sticky="e", pady=(self._px(8), 0))
+        cancel = ttk.Button(actions, text="取消", command=dialog.destroy)
+        cancel.pack(side=tk.LEFT, padx=(0, self._px(8)))
+        ttk.Button(actions, text="确认写回", style="Accent.TButton", command=approve).pack(
+            side=tk.LEFT
+        )
+        dialog.bind("<Escape>", lambda _event: dialog.destroy())
+        dialog.wait_visibility()
+        dialog.grab_set()
+        cancel.focus_set()
+        self.root.wait_window(dialog)
+        return confirmed
 
     def _on_accept(self, result: AcceptResult) -> None:
         details = []
@@ -1034,13 +1262,15 @@ class MetricContractApp:
             details.append("跳过缺失: " + ", ".join(result.skipped_missing))
         if result.written:
             details.append("已写回 " + result.config_path)
+        if result.backup_path is not None:
+            details.append(f"原始备份：{result.backup_path}")
         messagebox.showinfo(
             "基线已更新", "\n".join(details) or "没有需要写回的变更。", parent=self.root
         )
         self.run_check()
 
     def _export_html(self) -> None:
-        if self._busy or self.report is None:
+        if self._busy or self._result_stale or self.report is None:
             return
         path = filedialog.asksaveasfilename(
             parent=self.root,

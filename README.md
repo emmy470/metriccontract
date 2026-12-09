@@ -97,28 +97,28 @@ pipx install "git+https://github.com/emmy470/metriccontract.git"
 
 ### 独立桌面版（免 Python）
 
-从 [v0.5.0 发布页](https://github.com/emmy470/metriccontract/releases/tag/v0.5.0)下载对应架构的应用：
+从 [v0.6.0 发布页](https://github.com/emmy470/metriccontract/releases/tag/v0.6.0)下载对应架构的应用：
 
 | 平台 | 下载 | 使用方式 |
 |---|---|---|
-| Windows x64 | [GUI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.5.0/metriccontract-0.5.0-windows-x86_64-gui.exe) | 双击打开，不弹出控制台；已在 Windows 11 实测 |
-| Windows x64 | [CLI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.5.0/metriccontract-0.5.0-windows-x86_64.exe) | 在 PowerShell/CMD 中运行，适合脚本和 CI |
-| Linux x86_64 | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v0.5.0/metriccontract-0.5.0-linux-x86_64-gui.tar.gz) | 解包后为单文件；已在 Ubuntu 22.04 / 24.04 的 X11 环境实测 |
+| Windows x64 | [GUI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.6.0/metriccontract-0.6.0-windows-x86_64-gui.exe) | 打开时不弹出控制台；已在 Windows 11 实测 |
+| Windows x64 | [CLI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.6.0/metriccontract-0.6.0-windows-x86_64.exe) | 在 PowerShell/CMD 中运行，适合脚本和 CI |
+| Linux x86_64 | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v0.6.0/metriccontract-0.6.0-linux-x86_64-gui.tar.gz) | 解包后为单文件；已在 Ubuntu 22.04 / 24.04 的 X11 测试环境实测 |
 
-运行前请从发布页下载 [SHA256 校验清单](https://github.com/emmy470/metriccontract/releases/download/v0.5.0/SHA256SUMS.txt)。Windows 文件未签名，若 SmartScreen 提示未知发布者，请核对文件哈希再运行。
+运行前请从发布页下载 [SHA256 校验清单](https://github.com/emmy470/metriccontract/releases/download/v0.6.0/SHA256SUMS.txt)。Windows 文件未签名，若 SmartScreen 提示未知发布者，请核对文件哈希再运行。
 
 ```powershell
-Get-FileHash -Path .\metriccontract-0.5.0-windows-x86_64*.exe -Algorithm SHA256
-.\metriccontract-0.5.0-windows-x86_64.exe --version
-.\metriccontract-0.5.0-windows-x86_64.exe check --config metriccontract.yaml
+Get-FileHash -Path .\metriccontract-0.6.0-windows-x86_64*.exe -Algorithm SHA256
+.\metriccontract-0.6.0-windows-x86_64.exe --version
+.\metriccontract-0.6.0-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
 Linux 需要图形会话、glibc 和系统图形库。中文字体缺失时可安装 `fonts-noto-cjk`。下载归档和清单后，在同一目录运行：
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS.txt
-tar -xzf metriccontract-0.5.0-linux-x86_64-gui.tar.gz
-./metriccontract-0.5.0-linux-x86_64-gui
+tar -xzf metriccontract-0.6.0-linux-x86_64-gui.tar.gz
+./metriccontract-0.6.0-linux-x86_64-gui
 ```
 
 如需在应用菜单中启动，可在 `~/.local/share/applications/metriccontract.desktop` 保存以下内容。`Exec` 要填实际可执行文件的绝对路径；`Terminal=false` 不打开终端。
@@ -127,7 +127,7 @@ tar -xzf metriccontract-0.5.0-linux-x86_64-gui.tar.gz
 [Desktop Entry]
 Type=Application
 Name=MetricContract
-Exec=/home/yourname/.local/bin/metriccontract-0.5.0-linux-x86_64-gui
+Exec=/home/yourname/.local/bin/metriccontract-0.6.0-linux-x86_64-gui
 Terminal=false
 Categories=Development;
 ```
@@ -321,6 +321,13 @@ metriccontract gui \
 - 导出独立 HTML 报告；
 - 使用 F5 或 Ctrl+Enter 重新检查。
 
+#### 范围管理、筛选与安全写回
+
+- 选中导入项后点击「移除选中」或按 Delete；移除只改变扫描范围，不删除本地文件。界面显示「按完整契约检查」或「仅检查导入项」，并按实际范围与排除规则统计去重后的 SQL 文件数。切换契约或导入项后，上次结果标为「需重查」；重新检查前不能写回或导出。
+- 输入指标名或 SQL 来源路径的片段，可组合状态和最高变更等级。筛选只影响表格，不改变概览计数或默认 HTML 报告范围。可以复制当前指标的来源或全部字段差异，复制内容不截断。
+- 选中可接受的指标、填写原因，再点「预览并写回…」。预览显示此次写入的各字段前后值和审计信息。确认后复核本次扫描范围内的 SQL 文件清单、文件内容和契约原文；发现变动或匹配有歧义则拒绝写回。
+- 写回时先在契约同目录生成 `.metriccontract-<原文件名>.<随机名>.bak`，再原子替换原契约。备份失败或取消不会修改契约。只更新选中指标的数据，YAML 排版和注释可能变化；备份保留原始字节。需恢复时，先另存当前契约，再把界面提示的备份复制回原契约路径，并重新检查。写回期间请勿在其他应用同时编辑契约或 SQL；备份包含原契约内容，请勿提交到 Git 或上传。
+
 启动前可检查 Tkinter 环境：
 
 ```bash
@@ -432,7 +439,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: emmy470/metriccontract/action@v0.5.0
+      - uses: emmy470/metriccontract/action@v0.6.0
         with:
           config: metriccontract.yaml
           comment: true
@@ -446,7 +453,7 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-  - uses: emmy470/metriccontract/action@v0.5.0
+  - uses: emmy470/metriccontract/action@v0.6.0
     with:
       changed: true
       base_ref: ${{ github.event.pull_request.base.sha }}
@@ -547,6 +554,7 @@ dbt tests 验证数据质量；`metriccontract` 验证「指标定义本身是�
 - **v0.4.0**：已完成，默认契约、健康概览可视化、LOGO 与单文件图标。
 - **v0.4.1**：已完成，修复同名指标误报缺失及基线匹配。
 - **v0.5.0**：指标判定准确性加固、后台扫描与并排差异、Windows / Linux 独立桌面版。
+- **v0.6.0**：导入范围管理、搜索筛选与完整差异复制、预览并备份后写回基线。
 - **后续**：SARIF / JUnit、GitLab CI / pre-commit。
 - **v1.0 候选**：CSV/Parquet 导出与仓库口径对比，连接「SQL 口径」与「结果口径」。
 

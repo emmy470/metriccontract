@@ -55,6 +55,7 @@ class AcceptResult:
     skipped_out_of_scope: int
     excluded: list[str]
     written: bool
+    backup_path: Path | None = None
 
 
 def _normalized_baseline(
@@ -404,6 +405,22 @@ def _eligible_metrics(
     ]
 
 
+def _scan_inputs(
+    contract: ContractConfig, imported: tuple[Path, ...] | None
+) -> tuple[list[str | Path], tuple[str, ...]]:
+    patterns: list[str | Path] = list(
+        imported if imported is not None else _contract_patterns(contract)
+    )
+    return patterns, _exclusion_patterns(contract, "paths")
+
+
+def discover_contract_sql(
+    config_path: Path, contract: ContractConfig, path_override: PathOverride | None = None
+) -> list[Path]:
+    patterns, exclude_paths = _scan_inputs(contract, _override_patterns(path_override))
+    return expand_sql_paths(patterns, base_dir=config_path.parent, exclude_paths=exclude_paths)
+
+
 def _scan_for_contract(
     contract: ContractConfig,
     *,
@@ -411,13 +428,10 @@ def _scan_for_contract(
     imported: tuple[Path, ...] | None,
     changed_only: bool,
     base_ref: str | None,
+    capture_digests: bool = False,
 ) -> tuple[ScanResult, frozenset[str] | None]:
     defaults = contract.defaults
-    exclude_paths = _exclusion_patterns(contract, "paths")
-    if imported is not None:
-        patterns: list[str | Path] = list(imported)
-    else:
-        patterns = list(_contract_patterns(contract))
+    patterns, exclude_paths = _scan_inputs(contract, imported)
 
     if changed_only:
         changed = frozenset(
@@ -438,6 +452,7 @@ def _scan_for_contract(
             timezone=defaults.timezone,
             currency=defaults.currency,
             deduplicate=False,
+            capture_digests=capture_digests,
         )
         return scan, changed
 
@@ -450,6 +465,7 @@ def _scan_for_contract(
         currency=defaults.currency,
         deduplicate=False,
         allow_empty=True,
+        capture_digests=capture_digests,
     )
     if not scan.files_scanned:
         known_scope = imported is None or any(
@@ -478,7 +494,26 @@ def check_contract(
     """Load a contract, scan its SQL, and compare current fingerprints to baselines."""
 
     config_file = Path(config_path)
-    contract = load_contract(config_file)
+    return check_loaded_contract(
+        config_file,
+        load_contract(config_file),
+        path_override=path_override,
+        include_unregistered=include_unregistered,
+        changed_only=changed_only,
+        base_ref=base_ref,
+    )[0]
+
+
+def check_loaded_contract(
+    config_file: Path,
+    contract: ContractConfig,
+    *,
+    path_override: PathOverride | None = None,
+    include_unregistered: bool = True,
+    changed_only: bool = False,
+    base_ref: str | None = None,
+    capture_digests: bool = False,
+) -> tuple[CheckReport, ScanResult, dict[str, Candidate]]:
     base_dir = config_file.parent.resolve()
     imported = _override_patterns(path_override)
     try:
@@ -488,6 +523,7 @@ def check_contract(
             imported=imported,
             changed_only=changed_only,
             base_ref=base_ref,
+            capture_digests=capture_digests,
         )
     except ScanError as exc:
         scan = ScanResult(issues=[ScanIssue(source=str(config_file), message=str(exc))])
@@ -577,7 +613,7 @@ def check_contract(
                 )
             )
     report.excluded_metrics = sorted(set(excluded))
-    return report
+    return report, scan, matches
 
 
 def accept_baselines(

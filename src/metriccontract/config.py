@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -119,33 +120,39 @@ def _format_validation_error(exc: ValidationError) -> str:
     return "; ".join(parts)
 
 
+def _read_file(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError as exc:
+        raise ConfigError(f"文件不存在: {path}") from exc
+    except OSError as exc:
+        raise ConfigError(f"无法读取文件 {path}: {exc}") from exc
+
+
+def _parse_file(path: Path, content: bytes) -> Any:
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"文件不是 UTF-8 编码: {path}") from exc
+    try:
+        if path.suffix.lower() == ".json":
+            return json.loads(text)
+        return yaml.load(text, Loader=_NoDatesSafeLoader)
+    except (json.JSONDecodeError, yaml.YAMLError) as exc:
+        raise ConfigError(f"文件格式错误 {path}: {exc}") from exc
+
+
 def load_data_file(path: str | Path) -> Any:
     """Load YAML or JSON data with user-facing errors."""
 
     file_path = Path(path)
-    if not file_path.exists():
-        raise ConfigError(f"文件不存在: {file_path}")
-    try:
-        text = file_path.read_text(encoding="utf-8-sig")
-    except UnicodeDecodeError as exc:
-        raise ConfigError(f"文件不是 UTF-8 编码: {file_path}") from exc
-    except OSError as exc:
-        raise ConfigError(f"无法读取文件 {file_path}: {exc}") from exc
-
-    suffix = file_path.suffix.lower()
-    try:
-        if suffix == ".json":
-            return json.loads(text)
-        return yaml.load(text, Loader=_NoDatesSafeLoader)
-    except (json.JSONDecodeError, yaml.YAMLError) as exc:
-        raise ConfigError(f"文件格式错误 {file_path}: {exc}") from exc
+    return _parse_file(file_path, _read_file(file_path))
 
 
-def load_contract(path: str | Path) -> ContractConfig:
-    """Load and validate ``metriccontract.yaml``."""
-
+def load_contract_document(path: str | Path) -> tuple[ContractConfig, dict[str, Any], bytes]:
     file_path = Path(path)
-    data = load_data_file(file_path)
+    content = _read_file(file_path)
+    data = _parse_file(file_path, content)
     if not isinstance(data, dict):
         raise ConfigError(f"契约文件顶层必须是对象: {file_path}")
     try:
@@ -153,7 +160,13 @@ def load_contract(path: str | Path) -> ContractConfig:
     except ValidationError as exc:
         raise ConfigError(f"契约校验失败: {_format_validation_error(exc)}") from exc
     contract.validate_unique_metrics()
-    return contract
+    return contract, data, content
+
+
+def load_contract(path: str | Path) -> ContractConfig:
+    """Load and validate ``metriccontract.yaml``."""
+
+    return load_contract_document(path)[0]
 
 
 def dump_contract(contract: ContractConfig) -> str:
@@ -230,6 +243,12 @@ def load_fingerprint_document(path: str | Path) -> list[MetricFingerprint]:
 
 
 def write_contract_file(path: str | Path, contract: ContractConfig) -> None:
+    write_contract_text(path, dump_contract(contract))
+
+
+def write_contract_text(
+    path: str | Path, text: str, *, before_replace: Callable[[], None] | None = None
+) -> None:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(
@@ -239,7 +258,12 @@ def write_contract_file(path: str | Path, contract: ContractConfig) -> None:
     )
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(dump_contract(contract))
+            handle.write(text)
+            if before_replace is not None:
+                handle.flush()
+                os.fsync(handle.fileno())
+        if before_replace is not None:
+            before_replace()
         os.replace(temporary, target)
     except Exception:
         Path(temporary).unlink(missing_ok=True)

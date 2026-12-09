@@ -16,6 +16,10 @@ class ConfigError(MetricContractError):
     """The contract file is missing, malformed, or semantically invalid."""
 
 
+class StaleCheckError(ConfigError):
+    """A desktop check no longer matches the files or scope being reviewed."""
+
+
 class ScanError(MetricContractError):
     """SQL paths cannot be scanned or contain no usable statements."""
 

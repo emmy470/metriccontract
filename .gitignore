@@ -38,6 +38,7 @@ examples/demo-warehouse/.scratch/
 metriccontract-reports/
 metriccontract-report.md
 metriccontract-error.log
+.metriccontract-*.bak
 *.log
 
 # IDE / OS

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import fnmatch
 import glob
+import hashlib
 import os
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -43,6 +44,7 @@ class ScanResult:
     issues: list[ScanIssue] = field(default_factory=list)
     files_scanned: int = 0
     sources: set[str] = field(default_factory=set)
+    file_digests: dict[Path, bytes] = field(default_factory=dict)
 
 
 def _is_ignored(path: Path, root: Path) -> bool:
@@ -98,18 +100,17 @@ def expand_sql_paths(
         candidate = Path(raw)
         if not candidate.is_absolute():
             candidate = root / candidate
-        if any(char in raw for char in "*?[]"):
+        if candidate.is_dir():
+            found.update(candidate.rglob("*.sql"))
+        elif candidate.is_file() and candidate.suffix.lower() == ".sql":
+            found.add(candidate)
+        elif any(char in raw for char in "*?[]"):
             for match in glob.glob(str(candidate), recursive=True):
                 path = Path(match)
                 if path.is_dir():
                     found.update(path.rglob("*.sql"))
                 elif path.suffix.lower() == ".sql":
                     found.add(path)
-            continue
-        if candidate.is_dir():
-            found.update(candidate.rglob("*.sql"))
-        elif candidate.is_file() and candidate.suffix.lower() == ".sql":
-            found.add(candidate)
     return sorted(
         {
             path.resolve()
@@ -129,11 +130,11 @@ def _relative_source(path: Path, base_dir: Path) -> str:
         return str(path)
 
 
-def _read_sql(path: Path) -> tuple[str, str | None]:
+def _read_sql(path: Path) -> tuple[str, str | None, bytes]:
     raw = path.read_bytes()
     for encoding in ("utf-8-sig", "gb18030"):
         try:
-            return raw.decode(encoding), None if encoding == "utf-8-sig" else encoding
+            return raw.decode(encoding), None if encoding == "utf-8-sig" else encoding, raw
         except UnicodeDecodeError:
             continue
     raise UnicodeDecodeError("utf-8", raw, 0, len(raw), f"无法解码 SQL 文件: {path}")
@@ -149,6 +150,7 @@ def scan_paths(
     currency: str | None = None,
     deduplicate: bool = True,
     allow_empty: bool = False,
+    capture_digests: bool = False,
 ) -> ScanResult:
     """Scan SQL paths, optionally retaining every occurrence of an identical fingerprint."""
 
@@ -164,10 +166,12 @@ def scan_paths(
         source = _relative_source(path, root)
         result.sources.add(source)
         try:
-            sql, fallback_encoding = _read_sql(path)
+            sql, fallback_encoding, content = _read_sql(path)
         except (OSError, UnicodeDecodeError) as exc:
             result.issues.append(ScanIssue(source=source, line=1, message=str(exc)))
             continue
+        if capture_digests:
+            result.file_digests[path] = hashlib.sha256(content).digest()
         if fallback_encoding:
             # Keep the scan useful on legacy exports, but make the encoding
             # visible in the report instead of silently guessing.

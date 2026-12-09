@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.6.0] - 2026-12-09
+
+### Added
+
+- Remove selected SQL imports, see the file count for the active scope, and
+  mark previous results as stale when the contract or imports change.
+- Find metrics by name or SQL source; filter by status and highest change
+  severity, and copy complete field differences. Dashboard totals and the
+  default HTML export still cover the entire check.
+- Review the exact baseline field values before applying selected updates.
+  The desktop app rechecks input contents and writes a byte-for-byte local
+  backup before atomically replacing the contract. CLI `accept` is unchanged.
+
 ## [0.5.0] - 2026-12-09
 
 ### Added
