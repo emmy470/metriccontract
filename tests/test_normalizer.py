@@ -51,8 +51,9 @@ class NormalizerTest(unittest.TestCase):
     def test_numeric_literal_forms_are_equivalent(self) -> None:
         self.assertEqual(normalize_expression("amount = 1.0"), normalize_expression("amount = 1"))
 
-    def test_quoted_numeric_literal_is_equivalent(self) -> None:
-        self.assertEqual(normalize_expression("id = '123'"), normalize_expression("id = 123"))
+    def test_numeric_string_keeps_its_type_and_leading_zero(self) -> None:
+        self.assertNotEqual(normalize_expression("id = '123'"), normalize_expression("id = 123"))
+        self.assertNotEqual(normalize_expression("id = '001'"), normalize_expression("id = '1'"))
 
     def test_string_case_is_preserved(self) -> None:
         self.assertNotEqual(
@@ -134,6 +135,13 @@ class NormalizerTest(unittest.TestCase):
         normalized = normalize_fingerprint(value)
         self.assertEqual(normalized.filters, ("a = 1", "b = 2"))
         self.assertEqual(normalized.expression, "SUM(x)")
+
+    def test_legacy_combined_filter_keeps_its_conjunction_components(self) -> None:
+        value = MetricFingerprint(filters=("a = 1 AND b = 2", "HAVING: SUM(x) > 1 AND SUM(y) > 2"))
+        self.assertEqual(
+            normalize_fingerprint(value).filters,
+            ("a = 1", "b = 2", "having: SUM(x) > 1", "having: SUM(y) > 2"),
+        )
 
     def test_join_normalization(self) -> None:
         self.assertEqual(

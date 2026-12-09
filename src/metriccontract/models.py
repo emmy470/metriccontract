@@ -172,7 +172,7 @@ class CheckItem(BaseModel):
 
     metric: str
     source: str | None = None
-    status: Literal["pass", "drift", "new", "missing", "error"] = "pass"
+    status: Literal["pass", "drift", "new", "missing", "error", "unscanned"] = "pass"
     diff: MetricDiff | None = None
     message: str | None = None
 
@@ -192,8 +192,16 @@ class CheckReport(BaseModel):
     def counts(self) -> dict[str, int]:
         result = {"pass": 0, "drift": 0, "new": 0, "missing": 0, "error": 0}
         for item in self.items:
-            result[item.status] += 1
+            result[item.status] = result.get(item.status, 0) + 1
         return result
+
+    @property
+    def unverified_items(self) -> list[CheckItem]:
+        return [item for item in self.items if item.status in {"error", "unscanned"}]
+
+    @property
+    def checked_count(self) -> int:
+        return len(self.items) - len(self.unverified_items)
 
     @property
     def change_counts(self) -> dict[str, int]:

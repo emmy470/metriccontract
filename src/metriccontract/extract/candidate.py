@@ -362,6 +362,8 @@ def extract_candidates(
 ) -> list[Candidate]:
     """Extract every aggregate projection from one parsed statement."""
 
+    if isinstance(statement, exp.SetOperation) and statement.find(exp.AggFunc):
+        raise ValueError("暂不支持 UNION/INTERSECT/EXCEPT 结果集的聚合口径判定")
     result: list[Candidate] = []
     scopes = _scope_index(statement)
     for select in _iter_selects(statement):

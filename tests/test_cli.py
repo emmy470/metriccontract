@@ -338,6 +338,10 @@ class CliTest(unittest.TestCase):
         self.assertIn("<!doctype html>", target.read_text(encoding="utf-8"))
 
     def test_check_path_override(self) -> None:
+        write(
+            self.root / "sql" / "refund.sql",
+            "SELECT SUM(refund_amount) AS refund_daily FROM demo_refunds;",
+        )
         self._init()
         result = run_cli(
             ["check", "--path", str(self.sql), "--format", "json"],
@@ -346,6 +350,32 @@ class CliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         payload = json.loads(result.stdout)
         self.assertEqual(payload["summary"]["scanned_files"], 1)
+        self.assertEqual(payload["summary"]["items"]["missing"], 0)
+        self.assertEqual(payload["summary"]["items"]["unscanned"], 1)
+        self.assertEqual(
+            {item["metric"]: item["status"] for item in payload["items"]},
+            {"refund_daily": "unscanned", "gmv_daily": "pass"},
+        )
+
+    def test_check_invalid_override_is_not_a_successful_partial_check(self) -> None:
+        self._init()
+        result = run_cli(["check", "--path", "typo.sql", "--fail-on", "never"], cwd=self.root)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("检查不完整", result.stdout)
+        self.assertNotIn("OK:", result.stdout)
+
+    def test_ambiguous_match_is_not_a_successful_never_gate(self) -> None:
+        write(self.sql, GMV_SQL + GMV_SQL.replace("paid_amount", "order_amount"))
+        self._init()
+        write(
+            self.sql,
+            GMV_SQL.replace("paid_amount", "net_amount")
+            + GMV_SQL.replace("paid_amount", "fee_amount"),
+        )
+        result = run_cli(["check", "--format", "markdown", "--fail-on", "never"], cwd=self.root)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("匹配有歧义", result.stdout)
+        self.assertNotIn("未发现口径漂移", result.stdout)
 
 
 if __name__ == "__main__":

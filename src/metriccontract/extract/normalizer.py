@@ -22,7 +22,7 @@ _DATE_NAME_RE = re.compile(
     r"(^dt$|^ds$|date|_date$|_dt$|_time$|_day$|_month$|_at$)",
     re.IGNORECASE,
 )
-_NUMERIC_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
+_HAVING_PREFIX_RE = re.compile(r"^\s*having\s*:\s*", re.IGNORECASE)
 
 
 def _collapse_ws(value: str) -> str:
@@ -95,16 +95,7 @@ def _normalize_leaf(node: exp.Expression, *, strip_qualifiers: bool) -> exp.Expr
     if isinstance(node, exp.Literal):
         if node.is_number:
             node.set("this", _canonical_number(str(node.this)))
-        elif node.is_string:
-            text = str(node.this)
-            # Treat quoted numeric literals as the same semantic value as
-            # unquoted numbers.  This removes a common type-noise difference
-            # without touching status/currency/date string literals.
-            if _NUMERIC_RE.match(text):
-                return exp.Literal.number(_canonical_number(text))
         return node
-    if isinstance(node, exp.Paren):
-        return cast(exp.Expression, node.this)
     if isinstance(node, exp.Cast):
         inner = node.this
         target = node.args.get("to")
@@ -125,15 +116,28 @@ def _normalize_leaf(node: exp.Expression, *, strip_qualifiers: bool) -> exp.Expr
     return node
 
 
+def _unparenthesized(node: exp.Expression) -> exp.Expression:
+    while isinstance(node, exp.Paren):
+        node = node.this
+    return node
+
+
 def _flatten_connector(node: exp.Expression, cls: type[exp.Expression]) -> list[exp.Expression]:
-    if isinstance(node, cls):
-        return _flatten_connector(node.this, cls) + _flatten_connector(node.expression, cls)
+    inner = _unparenthesized(node)
+    if isinstance(inner, cls):
+        return _flatten_connector(inner.this, cls) + _flatten_connector(inner.expression, cls)
     return [node]
 
 
 def _rewrite_commutative(node: exp.Expression) -> exp.Expression:
     if isinstance(node, exp.Paren):
-        return _rewrite_commutative(node.this)
+        inner = _rewrite_commutative(_unparenthesized(node))
+        if isinstance(inner, (exp.Column, exp.Literal)) or (
+            isinstance(node.parent, exp.Connector) and isinstance(inner, (exp.Predicate, exp.Not))
+        ):
+            return inner
+        node.set("this", inner)
+        return node
     if isinstance(node, exp.And):
         children = [_rewrite_commutative(item) for item in _flatten_connector(node, exp.And)]
         children.sort(key=lambda item: item.sql(dialect="hive", comments=False))
@@ -196,11 +200,10 @@ def normalize_expression(
         node = parse_expression(value, dialect=dialect)
     except ValueError:
         return _collapse_ws(str(value)).upper()
-    node = node.copy()
+    node = _unparenthesized(node).copy()
     node = node.transform(lambda item: _normalize_leaf(item, strip_qualifiers=strip_qualifiers))
     node = _rewrite_commutative(node)
-    sql = node.sql(dialect="hive", comments=False, pretty=False)
-    return _collapse_ws(sql)
+    return node.sql(dialect="hive", comments=False, pretty=False).strip()
 
 
 def normalize_predicate(
@@ -209,10 +212,10 @@ def normalize_predicate(
     dialect: str = "hive",
 ) -> str:
     if isinstance(value, str):
-        match = re.match(r"^\s*having\s*:\s*(.+)$", value, flags=re.IGNORECASE)
+        match = _HAVING_PREFIX_RE.match(value)
         if match:
             return "having: " + normalize_expression(
-                match.group(1), dialect=dialect, strip_qualifiers=True
+                value[match.end() :], dialect=dialect, strip_qualifiers=True
             )
     text = normalize_expression(value, dialect=dialect, strip_qualifiers=True)
     return text
@@ -221,9 +224,22 @@ def normalize_predicate(
 def split_conjunction(node: exp.Expression) -> list[exp.Expression]:
     """Split ``a AND b AND c`` into three predicates, preserving OR groups."""
 
+    node = _unparenthesized(node)
     if isinstance(node, exp.And):
         return split_conjunction(node.this) + split_conjunction(node.expression)
     return [node]
+
+
+def _normalized_filter_parts(text: str, dialect: str) -> tuple[str, ...]:
+    match = _HAVING_PREFIX_RE.match(text)
+    prefix = "having: " if match else ""
+    try:
+        node = parse_expression(text[match.end() :] if match else text, dialect=dialect)
+    except ValueError:
+        return (normalize_predicate(text, dialect=dialect),)
+    return tuple(
+        prefix + normalize_expression(item, dialect=dialect) for item in split_conjunction(node)
+    )
 
 
 def column_names(node: exp.Expression, *, lower: bool = True) -> tuple[str, ...]:
@@ -474,10 +490,9 @@ def infer_time_column_from_predicates(predicates: Iterable[str]) -> str | None:
 
 
 def normalize_join_text(value: str, *, dialect: str = "hive") -> str:
-    text = _collapse_ws(value)
-    match = re.match(r"^(.*?)\s+on\s+(.+)$", text, flags=re.IGNORECASE)
+    match = re.match(r"^(.*?)\s+on\s+(.+)$", value.strip(), flags=re.IGNORECASE | re.DOTALL)
     if not match:
-        return text.lower()
+        return _collapse_ws(value).lower()
     table = _collapse_ws(match.group(1)).lower()
     condition = normalize_expression(match.group(2), dialect=dialect, strip_qualifiers=False)
     return f"{table} ON {condition}"
@@ -493,9 +508,10 @@ def normalize_fingerprint(
     filters = tuple(
         sorted(
             {
-                normalize_predicate(item, dialect=dialect)
+                part
                 for item in fingerprint.filters
                 if item.strip()
+                for part in _normalized_filter_parts(item, dialect)
             }
         )
     )

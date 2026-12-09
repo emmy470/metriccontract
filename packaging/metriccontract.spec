@@ -1,5 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import argparse
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
@@ -8,9 +10,13 @@ from PyInstaller.utils.hooks import collect_submodules
 spec_dir = Path(SPECPATH).resolve()
 project_root = spec_dir.parent
 asset_dir = project_root / "src" / "metriccontract" / "assets"
+parser = argparse.ArgumentParser()
+parser.add_argument("--gui", action="store_true")
+gui = parser.parse_args().gui
+entry_name = "metriccontract_gui_entrypoint.py" if gui else "metriccontract_entrypoint.py"
 
 a = Analysis(
-    [str(spec_dir / "metriccontract_entrypoint.py")],
+    [str(spec_dir / entry_name)],
     pathex=[str(project_root / "src")],
     binaries=[],
     datas=[(str(asset_dir), "metriccontract/assets")],
@@ -29,13 +35,13 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="metriccontract",
-    icon=str(spec_dir / "metriccontract.ico"),
+    name="metriccontract-gui" if gui else "metriccontract",
+    icon=str(spec_dir / "metriccontract.ico") if sys.platform == "win32" else None,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
-    console=True,
+    console=not gui or sys.platform != "win32",
 )

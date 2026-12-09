@@ -18,6 +18,7 @@ STATUS_LABELS = {
     "new": "新增",
     "missing": "缺失",
     "error": "错误",
+    "unscanned": "未检查",
 }
 
 SEVERITY_LABELS = {

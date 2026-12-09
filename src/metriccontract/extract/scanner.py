@@ -42,6 +42,7 @@ class ScanResult:
     candidates: list[Candidate] = field(default_factory=list)
     issues: list[ScanIssue] = field(default_factory=list)
     files_scanned: int = 0
+    sources: set[str] = field(default_factory=set)
 
 
 def _is_ignored(path: Path, root: Path) -> bool:
@@ -147,19 +148,21 @@ def scan_paths(
     timezone: str | None = None,
     currency: str | None = None,
     deduplicate: bool = True,
+    allow_empty: bool = False,
 ) -> ScanResult:
     """Scan SQL paths, optionally retaining every occurrence of an identical fingerprint."""
 
     root = Path(base_dir or Path.cwd()).resolve()
     dialect = validate_dialect(dialect)
     files = expand_sql_paths(paths, base_dir=root, exclude_paths=exclude_paths)
-    if not files:
+    if not files and not allow_empty:
         raise ScanError(f"没有找到 .sql 文件: {', '.join(str(item) for item in (paths or [root]))}")
 
     result = ScanResult(files_scanned=len(files))
     seen: set[tuple[str, str]] = set()
     for path in files:
         source = _relative_source(path, root)
+        result.sources.add(source)
         try:
             sql, fallback_encoding = _read_sql(path)
         except (OSError, UnicodeDecodeError) as exc:
@@ -180,9 +183,12 @@ def scan_paths(
         try:
             statements = parse_statements(sql, dialect)
         except Exception as exc:
-            line = parse_error_line(exc) if hasattr(exc, "line") else 1
             result.issues.append(
-                ScanIssue(source=source, line=line, message=str(exc).splitlines()[0])
+                ScanIssue(
+                    source=source,
+                    line=parse_error_line(exc),
+                    message="SQL 解析失败: " + str(exc).splitlines()[0],
+                )
             )
             continue
         for index, statement in enumerate(statements):

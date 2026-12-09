@@ -95,22 +95,55 @@ uv tool install metriccontract
 pipx install "git+https://github.com/emmy470/metriccontract.git"
 ```
 
-### Windows 单文件（免 Python）
+### 独立桌面版（免 Python）
 
-Windows 10/11 x64 可直接下载单文件程序，无需安装 Python：
+从 [v0.5.0 发布页](https://github.com/emmy470/metriccontract/releases/tag/v0.5.0)下载对应架构的应用：
 
-- [下载 metriccontract-0.4.1-windows-x86_64.exe](https://github.com/emmy470/metriccontract/releases/download/v0.4.1/metriccontract-0.4.1-windows-x86_64.exe)
-- 文件大小：23.67 MiB（24,823,821 字节）
-- SHA256：`16ba507e5b6ec4f63fb95d5951638835c593f2c998a68a7029a4d202ab8cb4cc`
+| 平台 | 下载 | 使用方式 |
+|---|---|---|
+| Windows x64 | [GUI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.5.0/metriccontract-0.5.0-windows-x86_64-gui.exe) | 双击打开，不弹出控制台；已在 Windows 11 实测 |
+| Windows x64 | [CLI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.5.0/metriccontract-0.5.0-windows-x86_64.exe) | 在 PowerShell/CMD 中运行，适合脚本和 CI |
+| Linux x86_64 | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v0.5.0/metriccontract-0.5.0-linux-x86_64-gui.tar.gz) | 解包后为单文件；已在 Ubuntu 22.04 / 24.04 的 X11 环境实测 |
+
+运行前请从发布页下载 [SHA256 校验清单](https://github.com/emmy470/metriccontract/releases/download/v0.5.0/SHA256SUMS.txt)。Windows 文件未签名，若 SmartScreen 提示未知发布者，请核对文件哈希再运行。
 
 ```powershell
-Get-FileHash .\metriccontract-0.4.1-windows-x86_64.exe -Algorithm SHA256
-.\metriccontract-0.4.1-windows-x86_64.exe --version
-.\metriccontract-0.4.1-windows-x86_64.exe gui --check-runtime
-.\metriccontract-0.4.1-windows-x86_64.exe check --config metriccontract.yaml
+Get-FileHash -Path .\metriccontract-0.5.0-windows-x86_64*.exe -Algorithm SHA256
+.\metriccontract-0.5.0-windows-x86_64.exe --version
+.\metriccontract-0.5.0-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
-该文件为未签名的 PyInstaller 单文件程序；如 Windows SmartScreen 提示未知发布者，请先核对 SHA256 再运行。
+Linux 需要图形会话、glibc 和系统图形库。中文字体缺失时可安装 `fonts-noto-cjk`。下载归档和清单后，在同一目录运行：
+
+```bash
+sha256sum -c --ignore-missing SHA256SUMS.txt
+tar -xzf metriccontract-0.5.0-linux-x86_64-gui.tar.gz
+./metriccontract-0.5.0-linux-x86_64-gui
+```
+
+如需在应用菜单中启动，可在 `~/.local/share/applications/metriccontract.desktop` 保存以下内容。`Exec` 要填实际可执行文件的绝对路径；`Terminal=false` 不打开终端。
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=MetricContract
+Exec=/home/yourname/.local/bin/metriccontract-0.5.0-linux-x86_64-gui
+Terminal=false
+Categories=Development;
+```
+
+独立桌面程序支持 `--config`、可重复的 `--path` 和 `--check-runtime`。图形启动失败时 Windows 会显示错误对话框；诊断日志位于 Windows 的 `%LOCALAPPDATA%\metriccontract\startup-error.log`，或 Linux 的 `$XDG_STATE_HOME/metriccontract/startup-error.log`（默认 `~/.local/state/metriccontract/startup-error.log`）。
+
+### 本地构建独立桌面版
+
+在目标系统上原生构建。构建机需 x86_64、Python 3.11+ 和可用的 Tkinter；Ubuntu 22.04 自带 Python 3.10，请另备较新解释器，不替换系统 Python。Linux 建议在目标范围内最老的 Ubuntu/glibc 上构建，并使用启用 Xft/Fontconfig 的 Tk（如 Ubuntu 的 `libtk8.6`），避免中文字体无法正确显示。
+
+```bash
+python -m pip install -e ".[exe]"
+python scripts/build-desktop.py
+```
+
+可执行文件和分平台 SHA256 清单默认保存在 `dist/desktop/`。已有同名文件时不会覆盖；可用 `--output-dir` 指定新目录。
 
 ### 0.2.0 升级提示
 
@@ -131,6 +164,10 @@ Get-FileHash .\metriccontract-0.4.1-windows-x86_64.exe -Algorithm SHA256
 ### 0.4.1 升级提示
 
 修复同一 SQL 文件中带编号的同名指标误报缺失。保留原同名条目及自动生成记录的旧契约可直接复检。
+
+### 0.5.0 升级提示
+
+契约 YAML 结构不变，旧基线不会自动改写。首次升级请先复检；如出现新增差异，请对照生成原基线的 SQL，确认真实语义后再接受或更新。旧归一化丢弃的信息无法从 YAML 恢复。未扫描的指标不算缺失；无法唯一匹配或无法解析的定义不算通过。
 
 ### 从源码开发
 
@@ -198,13 +235,15 @@ metriccontract check --changed --base-ref origin/main
 
 `--base-ref` 必须与 `--changed` 一起使用。删除的 SQL 文件仍会参与判断，对应指标会报告为 `missing`；本次没有 SQL 变更时扫描 0 个文件并正常通过。
 
+使用 `--path` 仅扫描指定文件或目录。未覆盖的指标标记为 `unscanned`（未检查），不会算作通过或缺失；退出码只反映本次范围内的变更与错误。配置了 `source` 的指标不再用其他文件里的同名指标代替；实现文件迁移后请确认并更新 `source`。
+
 退出码：
 
 | 退出码 | 含义 |
 |---|---|
 | `0` | 无 warn/breaking 漂移（取决于 `--fail-on`） |
 | `1` | 存在达到阈值的漂移 |
-| `2` | 契约、YAML、SQL 解析或配置错误 |
+| `2` | 契约、YAML、SQL 解析或配置错误，或扫描范围内存在无法唯一判定的指标 |
 
 ### `accept`
 
@@ -225,8 +264,8 @@ metriccontract accept --changed --metric "gmv_*" \
 安全行为：
 
 - 只更新契约中已登记的指标；SQL 里出现但契约未登记的新指标不会被自动加入。
-- SQL 缺失时保留原基线，不删除指标。
-- 任一扫描文件存在解析错误时整体拒绝写回。
+- 指标缺失或不在检查范围时保留原基线，不删除指标。
+- 任一扫描文件存在解析错误，或选中的同名指标无法唯一匹配时，拒绝写回。
 - 写回使用同目录临时文件 + 原子替换，避免中途失败留下半个 YAML。
 - 会按规范格式重写整个契约，提交前应检查 diff；`reason` 必须写明业务原因。
 
@@ -273,10 +312,11 @@ metriccontract gui \
 
 - 选择契约文件；
 - 没有契约文件时，导入 SQL 后可直接运行检查，或点击「生成默认契约…」；默认契约会把当前 SQL 指纹登记为 baseline；
-- 多选导入 SQL 文件或目录；未导入时使用契约中的 `sql_paths` / `source`，导入后只扫描这些路径，未包含的已登记指标会显示为缺失；
-- 按指标查看通过、漂移、新增、缺失和扫描错误；
-- 顶部健康概览显示状态计数、通过率、漂移/缺失指标和字段变更等级柱状图；
-- 选中指标后查看字段级 diff 及 breaking / warn / info 等级；
+- 多选导入 SQL 文件或目录；未导入时使用契约中的 `sql_paths` / `source`，导入后只扫描所选路径，未覆盖的指标显示为「未检查」；
+- 按指标查看通过、漂移、新增、缺失、未检查或无法判定；
+- 顶部健康概览显示状态计数、已判定项通过率和字段变更等级；
+- 拖动分隔线调整指标表与详情的宽度；选中变更字段后并排查看完整的基线与当前值，不截断长表达式；
+- 扫描在后台运行，期间仍可调整窗口，不能重复扫描、导出旧结果或写回；重查会清空上次结果，底部诊断显示文件、可用行号和原因；
 - 填写变更原因后确认写回基线；只允许写回已登记指标的漂移或缺 baseline 项，不会自动登记 SQL 中出现的新指标；
 - 导出独立 HTML 报告；
 - 使用 F5 或 Ctrl+Enter 重新检查。
@@ -287,7 +327,7 @@ metriccontract gui \
 metriccontract gui --check-runtime
 ```
 
-GUI 仍然只解析本地 SQL，不连数据库、不执行 SQL、不上传 SQL 或数据。Linux 无桌面环境需要 Tkinter 与虚拟显示；Windows 单文件程序已包含运行所需组件。
+GUI 仍然只解析本地 SQL，不连数据库、不执行 SQL、不上传 SQL 或数据。Python 安装版需要本机 Tkinter；独立桌面版已内置 Python 和 Tcl/Tk，Linux 仍需图形会话。
 
 ---
 
@@ -392,7 +432,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: emmy470/metriccontract/action@v0.4.1
+      - uses: emmy470/metriccontract/action@v0.5.0
         with:
           config: metriccontract.yaml
           comment: true
@@ -406,7 +446,7 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-  - uses: emmy470/metriccontract/action@v0.4.1
+  - uses: emmy470/metriccontract/action@v0.5.0
     with:
       changed: true
       base_ref: ${{ github.event.pull_request.base.sha }}
@@ -479,7 +519,7 @@ metriccontract report \
 
 **Q6：别名、空格、大小写变化会报错吗？**
 
-不会。规范化会消除这些噪音；但字符串字面量大小写会保留，因为 `'PAID'` 与 `'paid'` 在某些数据库里语义不同。
+纯格式变化不会。字符串里的大小写、空格、前导零与影响运算优先级的括号会保留。若旧基线已丢失这些语义，首次复检可能出现差异；先用 `metriccontract check` 查看字段差异并对照原基准 SQL，再用 `metriccontract accept --dry-run` 确认拟更新的指标，不要批量接受。
 
 **Q7：可以只检查一个指标吗？**
 
@@ -506,6 +546,7 @@ dbt tests 验证数据质量；`metriccontract` 验证「指标定义本身是�
 - **v0.3.0**：已完成，单程序可视化、文件导入、可视化 diff 与确认更新基线。
 - **v0.4.0**：已完成，默认契约、健康概览可视化、LOGO 与单文件图标。
 - **v0.4.1**：已完成，修复同名指标误报缺失及基线匹配。
+- **v0.5.0**：指标判定准确性加固、后台扫描与并排差异、Windows / Linux 独立桌面版。
 - **后续**：SARIF / JUnit、GitLab CI / pre-commit。
 - **v1.0 候选**：CSV/Parquet 导出与仓库口径对比，连接「SQL 口径」与「结果口径」。
 

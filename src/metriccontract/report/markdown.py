@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..models import CheckReport
-from .common import change_rows, summary_line
+from .common import change_rows, incomplete_notice, summary_line
 
 REPORT_MARKER = "<!-- metriccontract-report -->"
 
@@ -21,6 +21,9 @@ def render_markdown(report: CheckReport, *, marker: bool = True) -> str:
     lines.append(summary_line(report))
     lines.append("")
     rows = change_rows(report)
+    notice = incomplete_notice(report)
+    if notice:
+        lines.extend((notice, ""))
     if rows:
         lines.append("| 指标 | 字段 | 等级 | 变更前 | 变更后 | 说明 |")
         lines.append("|---|---|---|---|---|---|")
@@ -35,8 +38,12 @@ def render_markdown(report: CheckReport, *, marker: bool = True) -> str:
                     message=_escape(row["message"]),
                 )
             )
-    else:
+    elif not notice:
         lines.append("✅ 未发现口径漂移。")
+    if report.unverified_items:
+        lines.extend(("", "### 未检查或无法判定"))
+        for item in report.unverified_items:
+            lines.append(f"- `{item.metric}`: {_escape(item.message or item.status)}")
     if report.scan_issues:
         lines.append("")
         lines.append("### 扫描问题")

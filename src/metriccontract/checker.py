@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
@@ -163,14 +163,13 @@ def _metric_in_changed_scope(
     candidates: list[Candidate],
     *,
     base_dir: Path,
-    changed: frozenset[Path],
+    changed: frozenset[str],
 ) -> bool:
-    changed_keys = {_path_key(item) for item in changed}
     if metric.source:
-        return _path_key(resolve_path(base_dir, metric.source)) in changed_keys
+        return _path_key(resolve_path(base_dir, metric.source)) in changed
     return any(
         candidate.fingerprint.metric == (metric.sql_alias or metric.name)
-        and _path_key(resolve_path(base_dir, candidate.source)) in changed_keys
+        and _path_key(resolve_path(base_dir, candidate.source)) in changed
         for candidate in candidates
     )
 
@@ -204,14 +203,56 @@ def _legacy_sql_alias(metric: MetricConfig) -> str | None:
     return None
 
 
+def _pair_uncontested(
+    options: dict[str, list[Candidate]],
+    available: set[int],
+    matches: dict[str, Candidate],
+    *,
+    exact: bool = False,
+) -> dict[str, list[Candidate]]:
+    """Consume unique pairs, or interchangeable exact matches in one source."""
+
+    while True:
+        pending = {
+            name: remaining
+            for name, candidates in options.items()
+            if name not in matches
+            and (remaining := [candidate for candidate in candidates if id(candidate) in available])
+        }
+        owners = Counter(
+            id(candidate) for candidates in pending.values() for candidate in candidates
+        )
+        ready: dict[str, Candidate] = {}
+        equivalent: dict[frozenset[int], list[str]] = defaultdict(list)
+        for name, candidates in pending.items():
+            interchangeable = exact and len({candidate.source for candidate in candidates}) == 1
+            if len(candidates) == 1 or interchangeable:
+                sole = next(
+                    (candidate for candidate in candidates if owners[id(candidate)] == 1), None
+                )
+                if sole is not None:
+                    ready[name] = sole
+                    continue
+            if interchangeable:
+                equivalent[frozenset(id(candidate) for candidate in candidates)].append(name)
+        for keys, names in equivalent.items():
+            if len(keys) >= len(names) and all(owners[key] == len(names) for key in keys):
+                ready.update(zip(names, pending[names[0]], strict=False))
+        if not ready:
+            return pending
+        matches.update(ready)
+        available.difference_update(id(candidate) for candidate in ready.values())
+
+
 def _match_candidates(
     contract: ContractConfig,
+    metrics: Iterable[MetricConfig],
     candidates: list[Candidate],
     *,
     base_dir: Path,
     baselines: dict[str, MetricFingerprint],
-) -> dict[str, Candidate]:
-    """Assign each SQL occurrence once, keeping unchanged baselines paired first."""
+) -> tuple[dict[str, Candidate], set[str]]:
+    """Prefer exact fingerprints and unique source/model evidence over SQL order."""
 
     by_alias: dict[str, list[Candidate]] = defaultdict(list)
     by_source: dict[tuple[str, str], list[Candidate]] = defaultdict(list)
@@ -226,7 +267,7 @@ def _match_candidates(
     scoped: dict[str, list[Candidate]] = {}
     fallback: dict[str, list[Candidate]] = {}
     registered_names = {metric.name for metric in contract.metrics}
-    for metric in contract.metrics:
+    for metric in metrics:
         alias = metric.sql_alias or metric.name
         if metric.source:
             source = _path_key(resolve_path(base_dir, metric.source))
@@ -236,11 +277,7 @@ def _match_candidates(
                 options = options + by_source[source, legacy_alias]
             if options:
                 scoped[metric.name] = options
-        if (
-            metric.name not in scoped
-            and (not metric.source or alias == metric.name)
-            and alias in by_alias
-        ):
+        elif alias in by_alias:
             fallback[metric.name] = by_alias[alias]
 
     baseline_digests = {
@@ -249,62 +286,149 @@ def _match_candidates(
         if name in scoped or name in fallback
     }
     matches: dict[str, Candidate] = {}
+    ambiguous: set[str] = set()
     available = set(digests)
     for pool in (scoped, fallback):
-        for exact in (True, False):
-            names = sorted(pool, key=lambda name: len(pool[name])) if exact else pool
-            for name in names:
-                if name in matches:
-                    continue
-                for candidate in pool[name]:
-                    key = id(candidate)
-                    if key in available and (
-                        not exact or digests[key] == baseline_digests.get(name)
-                    ):
-                        matches[name] = candidate
-                        available.remove(key)
-                        break
-    return matches
+        exact = {
+            name: [
+                candidate
+                for candidate in options
+                if digests[id(candidate)] == baseline_digests[name]
+            ]
+            for name, options in pool.items()
+            if name in baseline_digests
+        }
+        _pair_uncontested(exact, available, matches, exact=True)
+        by_model = {
+            name: [
+                candidate
+                for candidate in options
+                if candidate.fingerprint.model == baselines[name].model
+            ]
+            for name, options in pool.items()
+            if name not in matches and name in baselines and baselines[name].model
+        }
+        _pair_uncontested(by_model, available, matches)
+        uncertain = _pair_uncontested(pool, available, matches)
+        ambiguous.update(uncertain)
+        available.difference_update(
+            id(candidate) for options in uncertain.values() for candidate in options
+        )
+    return matches, ambiguous
 
 
-def _override_patterns(path_override: PathOverride) -> list[Path]:
+def _override_patterns(path_override: PathOverride | None) -> tuple[Path, ...] | None:
+    if path_override is None:
+        return None
     values = [path_override] if isinstance(path_override, (str, Path)) else list(path_override)
     patterns: list[Path] = []
     for value in values:
         override = Path(value)
-        if not override.is_absolute():
-            override = (Path.cwd() / override).resolve()
-        patterns.append(override)
+        patterns.append(override.resolve())
     if not patterns:
         raise ScanError("导入的 SQL 路径为空")
-    return patterns
+    return tuple(patterns)
+
+
+def _in_import_scope(path: Path, imported: tuple[Path, ...]) -> bool:
+    return any(path.is_relative_to(selected) for selected in imported)
+
+
+@dataclass(frozen=True)
+class _ScanCoverage:
+    base_dir: Path
+    imported: tuple[Path, ...] | None
+    sources: set[str]
+    failures: dict[str, ScanIssue]
+
+    @classmethod
+    def from_scan(
+        cls, scan: ScanResult, base_dir: Path, imported: tuple[Path, ...] | None
+    ) -> _ScanCoverage:
+        return cls(
+            base_dir,
+            imported,
+            {_path_key(resolve_path(base_dir, source)) for source in scan.sources},
+            {
+                _path_key(resolve_path(base_dir, issue.source)): issue
+                for issue in scan.issues
+                if issue.severity == "error"
+            },
+        )
+
+    def unverified(
+        self, metric: MetricConfig, candidate: Candidate | None
+    ) -> tuple[Literal["unscanned", "error"], str] | None:
+        if not metric.source:
+            if self.failures:
+                return "error", "指标未指定来源，且扫描有错误，无法核实实现"
+            if self.imported is not None and candidate is None:
+                return "unscanned", "指标未指定来源，无法确认是否在本次导入范围"
+            if not self.sources:
+                return "error", "未扫描到可核实该指标的 SQL，请指定来源或检查扫描路径"
+            return None
+
+        path = resolve_path(self.base_dir, metric.source)
+        key = _path_key(path)
+        issue = self.failures.get(key)
+        if issue is not None:
+            return "error", f"{issue.source}:{issue.line} {issue.message}"
+        if key in self.sources:
+            return None
+        if self.imported is not None and not _in_import_scope(path, self.imported):
+            return "unscanned", "指标来源不在本次导入范围"
+        try:
+            path.stat()
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            return "error", f"无法确认 SQL 来源: {exc}"
+        return "error", "指标来源存在但未被扫描，请检查文件路径和扩展名"
+
+
+def _eligible_metrics(
+    contract: ContractConfig,
+    scan: ScanResult,
+    *,
+    base_dir: Path,
+    changed: frozenset[str] | None,
+) -> list[MetricConfig]:
+    return [
+        metric
+        for metric in contract.metrics
+        if not _metric_is_excluded(metric, contract=contract, base_dir=base_dir)
+        and (
+            changed is None
+            or _metric_in_changed_scope(metric, scan.candidates, base_dir=base_dir, changed=changed)
+        )
+    ]
 
 
 def _scan_for_contract(
     contract: ContractConfig,
     *,
     base_dir: Path,
-    path_override: PathOverride | None,
+    imported: tuple[Path, ...] | None,
     changed_only: bool,
     base_ref: str | None,
-) -> tuple[ScanResult, frozenset[Path] | None]:
+) -> tuple[ScanResult, frozenset[str] | None]:
     defaults = contract.defaults
     exclude_paths = _exclusion_patterns(contract, "paths")
-    if path_override is not None:
-        patterns: list[str | Path] = list(_override_patterns(path_override))
+    if imported is not None:
+        patterns: list[str | Path] = list(imported)
     else:
         patterns = list(_contract_patterns(contract))
 
-    changed: frozenset[Path] | None = None
     if changed_only:
-        changed = frozenset(git_changed_paths(base_ref, base_dir=base_dir))
+        changed = frozenset(
+            _path_key(path) for path in git_changed_paths(base_ref, base_dir=base_dir)
+        )
         existing = expand_sql_paths(
             patterns,
             base_dir=base_dir,
             exclude_paths=exclude_paths,
         )
-        changed_keys = {_path_key(path) for path in changed}
-        selected = sorted(path for path in existing if _path_key(path) in changed_keys)
+        selected = sorted(path for path in existing if _path_key(path) in changed)
         if not selected:
             return ScanResult(files_scanned=0), changed
         scan = scan_paths(
@@ -317,18 +441,30 @@ def _scan_for_contract(
         )
         return scan, changed
 
-    return (
-        scan_paths(
-            patterns,
-            base_dir=base_dir,
-            exclude_paths=exclude_paths,
-            dialect=defaults.dialect,
-            timezone=defaults.timezone,
-            currency=defaults.currency,
-            deduplicate=False,
-        ),
-        None,
+    scan = scan_paths(
+        patterns,
+        base_dir=base_dir,
+        exclude_paths=exclude_paths,
+        dialect=defaults.dialect,
+        timezone=defaults.timezone,
+        currency=defaults.currency,
+        deduplicate=False,
+        allow_empty=True,
     )
+    if not scan.files_scanned:
+        known_scope = imported is None or any(
+            metric.source is not None
+            and _in_import_scope(resolve_path(base_dir, metric.source), imported)
+            for metric in contract.metrics
+        )
+        scan.issues.append(
+            ScanIssue(
+                source=str(base_dir),
+                message=f"没有找到 .sql 文件: {', '.join(map(str, patterns))}",
+                severity="warn" if known_scope else "error",
+            )
+        )
+    return scan, None
 
 
 def check_contract(
@@ -344,27 +480,17 @@ def check_contract(
     config_file = Path(config_path)
     contract = load_contract(config_file)
     base_dir = config_file.parent.resolve()
+    imported = _override_patterns(path_override)
     try:
         scan, changed = _scan_for_contract(
             contract,
             base_dir=base_dir,
-            path_override=path_override,
+            imported=imported,
             changed_only=changed_only,
             base_ref=base_ref,
         )
     except ScanError as exc:
-        # A registered metric whose SQL file disappeared should surface as a
-        # missing metric (exit 1), not as an opaque scan failure.
-        scan = ScanResult(
-            issues=[
-                ScanIssue(
-                    source=str(config_file),
-                    line=1,
-                    message=str(exc),
-                    severity="warn",
-                )
-            ]
-        )
+        scan = ScanResult(issues=[ScanIssue(source=str(config_file), message=str(exc))])
         changed = None
     report = CheckReport(
         config_path=str(config_file),
@@ -373,24 +499,31 @@ def check_contract(
         fail_on=contract.fail_on,
     )
     baselines = _contract_baselines(contract)
-    matches = _match_candidates(contract, scan.candidates, base_dir=base_dir, baselines=baselines)
+    coverage = _ScanCoverage.from_scan(scan, base_dir, imported)
+    metrics = _eligible_metrics(contract, scan, base_dir=base_dir, changed=changed)
+    matches, ambiguous = _match_candidates(
+        contract, metrics, scan.candidates, base_dir=base_dir, baselines=baselines
+    )
 
     registered = {metric.name for metric in contract.metrics}
     registered.update(metric.sql_alias for metric in contract.metrics if metric.sql_alias)
     registered.update(candidate.fingerprint.metric for candidate in matches.values())
-    excluded: list[str] = []
-    for metric in contract.metrics:
-        if _metric_is_excluded(metric, contract=contract, base_dir=base_dir):
-            excluded.append(metric.name)
-            continue
-        if changed is not None and not _metric_in_changed_scope(
-            metric,
-            scan.candidates,
-            base_dir=base_dir,
-            changed=changed,
-        ):
-            continue
+    excluded = [
+        metric.name
+        for metric in contract.metrics
+        if _metric_is_excluded(metric, contract=contract, base_dir=base_dir)
+    ]
+    for metric in metrics:
         candidate = matches.get(metric.name)
+        unverified = coverage.unverified(metric, candidate)
+        if metric.name in ambiguous and (unverified is None or unverified[0] == "unscanned"):
+            unverified = ("error", "同名指标匹配有歧义，请核对来源与 SQL 实现")
+        if unverified is not None:
+            status, message = unverified
+            report.items.append(
+                CheckItem(metric=metric.name, source=metric.source, status=status, message=message)
+            )
+            continue
         baseline = baselines.get(metric.name)
         if baseline is None:
             report.items.append(
@@ -416,12 +549,11 @@ def check_contract(
             continue
         head = candidate.fingerprint.model_copy(update={"metric": metric.name})
         diff = compare_fingerprints(baseline, head, rules=metric.severity)
-        status: Literal["pass", "drift"] = "drift" if diff.has_warn_or_breaking else "pass"
         report.items.append(
             CheckItem(
                 metric=metric.name,
                 source=candidate.source,
-                status=status,
+                status="drift" if diff.has_warn_or_breaking else "pass",
                 diff=diff,
             )
         )
@@ -470,19 +602,10 @@ def accept_baselines(
     if not audit_reason:
         raise ConfigError("接受基线的 reason 不能为空")
 
-    try:
-        scan, changed = _scan_for_contract(
-            contract,
-            base_dir=base_dir,
-            path_override=path_override,
-            changed_only=changed_only,
-            base_ref=base_ref,
-        )
-    except ScanError as exc:
-        if not str(exc).startswith("没有找到 .sql 文件"):
-            raise
-        scan = ScanResult()
-        changed = frozenset() if changed_only else None
+    imported = _override_patterns(path_override)
+    scan, changed = _scan_for_contract(
+        contract, base_dir=base_dir, imported=imported, changed_only=changed_only, base_ref=base_ref
+    )
     errors = [issue for issue in scan.issues if issue.severity == "error"]
     if errors:
         first = errors[0]
@@ -490,7 +613,12 @@ def accept_baselines(
 
     dialect = contract.defaults.dialect
     baselines = _contract_baselines(contract)
-    matches = _match_candidates(contract, scan.candidates, base_dir=base_dir, baselines=baselines)
+    coverage = _ScanCoverage.from_scan(scan, base_dir, imported)
+    metrics = _eligible_metrics(contract, scan, base_dir=base_dir, changed=changed)
+    eligible = {metric.name for metric in metrics}
+    matches, ambiguous = _match_candidates(
+        contract, metrics, scan.candidates, base_dir=base_dir, baselines=baselines
+    )
     updated: list[str] = []
     added: list[str] = []
     skipped_missing: list[str] = []
@@ -502,15 +630,18 @@ def accept_baselines(
         if _metric_is_excluded(metric, contract=contract, base_dir=base_dir):
             excluded.append(metric.name)
             continue
-        if changed is not None and not _metric_in_changed_scope(
-            metric,
-            scan.candidates,
-            base_dir=base_dir,
-            changed=changed,
-        ):
+        if metric.name not in eligible:
             skipped_out_of_scope += 1
             continue
+        if metric.name in ambiguous:
+            raise ScanError(f"{metric.name} 同名指标匹配有歧义，拒绝写回基线")
         candidate = matches.get(metric.name)
+        unverified = coverage.unverified(metric, candidate)
+        if unverified is not None:
+            if unverified[0] == "error":
+                raise ScanError(f"拒绝写回基线: {metric.name}: {unverified[1]}")
+            skipped_out_of_scope += 1
+            continue
         if candidate is None:
             if metric.baseline is not None:
                 skipped_missing.append(metric.name)

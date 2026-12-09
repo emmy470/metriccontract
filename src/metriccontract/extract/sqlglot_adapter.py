@@ -7,6 +7,7 @@ from typing import cast
 import sqlglot
 from sqlglot import exp
 from sqlglot.dialects.dialect import Dialect
+from sqlglot.errors import ParseError
 
 SUPPORTED_DIALECTS = ("hive", "doris", "presto", "clickhouse", "spark", "trino")
 
@@ -45,4 +46,8 @@ def statement_start_lines(sql: str, dialect: str) -> list[int]:
 
 
 def parse_error_line(exc: Exception) -> int:
+    if isinstance(exc, ParseError) and exc.errors:
+        line = exc.errors[0].get("line")
+        if isinstance(line, int):
+            return max(1, line)
     return int(getattr(exc, "line", 1) or 1)

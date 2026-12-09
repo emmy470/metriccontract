@@ -2,6 +2,36 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.0] - 2026-12-09
+
+### Added
+
+- Build separate Windows windowed and Linux x86_64 standalone GUI executables
+  on their native hosts, with checksum manifests and readable startup diagnostics.
+  The Windows console executable remains available.
+
+### Changed
+
+- Organize the desktop workspace around import scope, check status, and a
+  resizable result and detail split. Field values are shown side by side in full.
+- Run scans and baseline actions off the Tk event loop. A new check clears old
+  results, blocks conflicting actions, and leaves file and line diagnostics.
+
+### Fixed
+
+- Preserve semantic parentheses, literal whitespace, and numeric strings in
+  SQL fingerprints while ignoring redundant conjunction parentheses.
+- Match same-name definitions by exact fingerprint and unambiguous source/model
+  evidence, never by SQL order. Ambiguous definitions cannot update a baseline.
+- Distinguish confirmed missing metrics, unscanned imports, and unverifiable SQL
+  in GUI, CLI, and HTML. A declared source is not replaced by a same-name metric
+  from another file. Partial checks report `unscanned`; ambiguity is an error (2).
+- Cover these distinctions with 59 expected metric outcomes across 50 synthetic cases.
+
+The YAML schema is unchanged. Review any newly visible differences in legacy
+fingerprints against the original baseline SQL before accepting them; information
+discarded by older normalization cannot be recovered from the YAML alone.
+
 ## [0.4.1] - 2026-12-08
 
 ### Fixed

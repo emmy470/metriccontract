@@ -38,6 +38,25 @@ def sample_report() -> CheckReport:
 
 
 class ReportTest(unittest.TestCase):
+    def test_incomplete_reports_do_not_show_all_clear(self) -> None:
+        report = CheckReport(
+            items=[
+                CheckItem(metric="checked", status="pass"),
+                CheckItem(metric="outside", status="unscanned", message="不在本次导入范围"),
+                CheckItem(metric="ambiguous", status="error", message="同名指标匹配有歧义"),
+            ]
+        )
+        for renderer in (render_text, render_markdown, render_html):
+            with self.subTest(renderer=renderer.__name__):
+                output = renderer(report)
+                self.assertIn("检查不完整", output)
+                self.assertIn("同名指标匹配有歧义", output)
+                self.assertNotIn("未发现口径漂移", output)
+        self.assertIn("已判定项通过率 100% · 已判定 1 / 3 个指标", render_html(report))
+        payload = report_to_dict(report)
+        self.assertEqual(payload["version"], 1)
+        self.assertEqual(payload["summary"]["items"]["unscanned"], 1)
+
     def test_text_report_contains_summary(self) -> None:
         output = render_text(sample_report(), ci=True)
         self.assertIn("metriccontract", output)

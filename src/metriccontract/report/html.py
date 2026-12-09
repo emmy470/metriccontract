@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 
 from ..models import CheckReport
-from .common import change_rows, summary_line
+from .common import change_rows, incomplete_notice, summary_line
 
 STATUS_LABELS = {
     "pass": "通过",
@@ -13,6 +13,7 @@ STATUS_LABELS = {
     "new": "新增",
     "missing": "缺失",
     "error": "错误",
+    "unscanned": "未检查",
 }
 STATUS_ORDER = ("pass", "drift", "new", "missing", "error")
 SEVERITY_ORDER = ("breaking", "warn", "info")
@@ -22,7 +23,10 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
     rows = change_rows(report)
     counts = report.counts()
     total = sum(counts.values())
-    pass_rate = (counts["pass"] / total * 100) if total else 0.0
+    checked = report.checked_count
+    pass_rate = f"{counts['pass'] / checked:.0%}" if checked else "—"
+    status_order = (*STATUS_ORDER, "unscanned") if counts.get("unscanned") else STATUS_ORDER
+    notice = incomplete_notice(report)
     changes = report.change_counts
     max_changes = max(changes.values(), default=0)
 
@@ -33,11 +37,11 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
             f"<div class='card-value'>{counts[status]}</div>"
             "</div>"
         )
-        for status in STATUS_ORDER
+        for status in status_order
     )
     status_segments = "".join(
         f"<i class='seg {status}' style='width:{(counts[status] / total * 100) if total else 0:.2f}%'></i>"
-        for status in STATUS_ORDER
+        for status in status_order
         if counts[status]
     )
     severity_rows = "".join(
@@ -75,7 +79,8 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
         for row in rows
     )
     if not table_rows:
-        table_rows = "<tr><td colspan='6' class='ok'>✅ 未发现字段级口径漂移</td></tr>"
+        message = "已判定项无字段变更" if notice else "✅ 未发现字段级口径漂移"
+        table_rows = f"<tr><td colspan='6'>{message}</td></tr>"
     if not metric_rows:
         metric_rows = "<tr><td colspan='5' class='ok'>未发现已登记指标</td></tr>"
     issues = ""
@@ -111,10 +116,12 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
     .card.pass {{ background:#1a7f37; }} .card.drift {{ background:#cf222e; }}
     .card.new {{ background:#0969da; }} .card.missing {{ background:#9a6700; }}
     .card.error {{ background:#6e7781; }}
+    .card.unscanned {{ background:#57606a; }}
     .bar {{ display:flex; height:18px; overflow:hidden; border-radius:9px; margin:8px 0 18px; background:var(--line); }}
     .seg {{ display:block; height:100%; }} .seg.pass {{ background:#1a7f37; }}
     .seg.drift {{ background:#cf222e; }} .seg.new {{ background:#0969da; }}
     .seg.missing {{ background:#9a6700; }} .seg.error {{ background:#6e7781; }}
+    .seg.unscanned {{ background:#57606a; }}
     .severity-row {{ display:grid; grid-template-columns:90px 1fr 34px; align-items:center; gap:10px; margin:7px 0; }}
     .severity-row b {{ text-align:right; }}
     .bar-line {{ display:block; height:10px; background:var(--line); border-radius:5px; overflow:hidden; }}
@@ -133,6 +140,7 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
     .status.pass {{ background:#dafbe1; color:#1a7f37; }} .status.drift {{ background:#ffebe9; color:#cf222e; }}
     .status.new {{ background:#ddf4ff; color:#0969da; }} .status.missing {{ background:#fff8c5; color:#9a6700; }}
     .status.error {{ background:#eaeef2; color:#57606a; }}
+    .status.unscanned {{ background:#f0f2f4; color:#57606a; }}
     code {{ background: color-mix(in srgb, var(--bg) 88%, var(--fg)); padding:1px 4px; border-radius:4px; }}
   </style>
 </head>
@@ -142,7 +150,8 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
   <h2>口径健康概览</h2>
   <div class="cards">{cards}</div>
   <h2>指标状态分布</h2>
-  <div class="summary">通过率 {pass_rate:.0f}% · 共 {total} 个指标</div>
+  <div class="summary">已判定项通过率 {pass_rate} · 已判定 {checked} / {total} 个指标</div>
+  {f"<p>{html.escape(notice)}</p>" if notice else ""}
   <div class="bar">{status_segments}</div>
   <h2>字段变更等级</h2>
   {severity_rows}

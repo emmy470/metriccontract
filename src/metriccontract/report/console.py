@@ -5,20 +5,24 @@ from __future__ import annotations
 from io import StringIO
 
 from ..models import CheckReport
-from .common import change_rows, summary_line
+from .common import change_rows, incomplete_notice, summary_line
 
 
 def _plain(report: CheckReport) -> str:
     lines = ["metriccontract — 指标口径检查", summary_line(report), ""]
     rows = change_rows(report)
-    if not rows:
+    notice = incomplete_notice(report)
+    if notice:
+        lines.append(notice)
+    if not rows and not notice:
         lines.append("OK: 未发现口径漂移")
-    else:
-        for row in rows:
-            lines.append(
-                f"[{row['severity']}] {row['metric']}.{row['field']}: "
-                f"{row['before']} -> {row['after']}  {row['message']}"
-            )
+    for row in rows:
+        lines.append(
+            f"[{row['severity']}] {row['metric']}.{row['field']}: "
+            f"{row['before']} -> {row['after']}  {row['message']}"
+        )
+    for item in report.unverified_items:
+        lines.append(f"- {item.metric}: {item.message or item.status}")
     if report.scan_issues:
         lines.append("")
         lines.append("扫描问题:")
@@ -47,9 +51,12 @@ def render_text(report: CheckReport, *, ci: bool = False) -> str:
     console.print("[bold]metriccontract[/bold] — 指标口径检查")
     console.print(summary_line(report))
     rows = change_rows(report)
-    if not rows:
+    notice = incomplete_notice(report)
+    if notice:
+        console.print(notice)
+    if not rows and not notice:
         console.print("[green]OK: 未发现口径漂移[/green]")
-    else:
+    if rows:
         table = Table(show_header=True, header_style="bold", box=None)
         table.add_column("指标")
         table.add_column("字段")
@@ -72,6 +79,8 @@ def render_text(report: CheckReport, *, ci: bool = False) -> str:
                 row["message"],
             )
         console.print(table)
+    for item in report.unverified_items:
+        console.print(f"- {item.metric}: {item.message or item.status}", markup=False)
     if report.scan_issues:
         console.print("\n[bold]扫描问题[/bold]")
         for issue in report.scan_issues:

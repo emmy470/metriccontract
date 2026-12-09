@@ -110,7 +110,9 @@ metrics:
         path = write(self.root / "metriccontract.yaml", text)
         report = check_contract(path)
         self.assertTrue(report.scan_issues)
-        self.assertEqual(report.counts()["missing"], 1)
+        self.assertTrue(report.has_error)
+        self.assertEqual(report.counts()["missing"], 0)
+        self.assertEqual(report.counts()["error"], 1)
 
     def test_metric_without_baseline_is_new(self) -> None:
         text = """
@@ -174,10 +176,17 @@ metrics:
         report = check_contract(path)
         self.assertEqual(report.counts()["pass"], 1)
 
-    def test_source_mismatch_falls_back_to_name(self) -> None:
+    def test_missing_declared_source_does_not_fall_back_to_name(self) -> None:
         text = self._contract().replace("source: sql/gmv.sql", "source: other/gmv.sql")
         path = write(self.root / "metriccontract.yaml", text)
         report = check_contract(path)
+        self.assertEqual(report.counts()["missing"], 1)
+        self.assertEqual(report.items[0].source, "other/gmv.sql")
+        self.assertFalse(accept_baselines(path).written)
+
+    def test_contract_without_source_can_still_match_a_unique_alias(self) -> None:
+        text = self._contract().replace("    source: sql/gmv.sql\n", "")
+        report = check_contract(write(self.root / "metriccontract.yaml", text))
         self.assertEqual(report.counts()["pass"], 1)
 
     def test_build_init_contract_makes_names_unique(self) -> None:
@@ -199,8 +208,11 @@ metrics:
         report = check_contract(config_path, path_override=self.sql)
         self.assertEqual(
             {item.metric: item.status for item in report.items},
-            {"gmv_daily": "missing", "gmv_daily_2": "pass"},
+            {"gmv_daily": "unscanned", "gmv_daily_2": "pass"},
         )
+        result = accept_baselines(config_path, path_override=self.sql)
+        self.assertEqual(result.skipped_out_of_scope, 1)
+        self.assertEqual(result.skipped_missing, [])
 
     def test_same_file_aliases_follow_their_baselines_after_reordering(self) -> None:
         gross = SQL.replace("paid_amount", "order_amount")
@@ -243,6 +255,26 @@ metrics:
         write(self.sql, SQL + SQL)
         items = {item.metric: item.status for item in check_contract(path).items}
         self.assertEqual(items, {"gmv_daily": "pass", "gmv_daily_2": "drift"})
+        self.assertEqual(accept_baselines(path).updated, ["gmv_daily_2"])
+        self.assertEqual(check_contract(path).counts()["pass"], 2)
+        write(self.sql, SQL)
+        self.assertEqual(check_contract(path).counts()["error"], 2)
+
+    def test_ambiguous_alias_refuses_selected_write_and_dry_run(self) -> None:
+        write(self.sql, SQL + SQL.replace("paid_amount", "order_amount"))
+        config = self.root / "metriccontract.yaml"
+        contract, _ = init_from_path(self.sql, dialect="hive", output_path=config)
+        write_contract_file(config, contract)
+        original = config.read_bytes()
+        write(
+            self.sql,
+            SQL.replace("paid_amount", "total_fee") + SQL.replace("paid_amount", "net_fee"),
+        )
+        self.assertEqual(check_contract(config).counts()["error"], 2)
+        for dry_run in (False, True):
+            with self.subTest(dry_run=dry_run), self.assertRaisesRegex(ScanError, "匹配有歧义"):
+                accept_baselines(config, metric_patterns=["gmv_daily_2"], dry_run=dry_run)
+        self.assertEqual(config.read_bytes(), original)
 
     def test_generated_suffix_and_sql_alias_can_share_the_same_name(self) -> None:
         numbered = SQL.replace("gmv_daily", "gmv_daily_2")

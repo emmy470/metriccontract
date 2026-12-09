@@ -332,7 +332,7 @@ def _cmd_accept(args: argparse.Namespace) -> int:
     if result.skipped_missing:
         print("跳过缺失指标: " + ", ".join(result.skipped_missing), file=sys.stderr)
     if result.skipped_out_of_scope:
-        print(f"跳过变更范围外指标: {result.skipped_out_of_scope}", file=sys.stderr)
+        print(f"跳过检查范围外指标: {result.skipped_out_of_scope}", file=sys.stderr)
     if result.excluded:
         print("排除指标: " + ", ".join(result.excluded), file=sys.stderr)
     if result.written:
