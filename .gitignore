@@ -31,12 +31,33 @@ pytest-cache-files-*/
 coverage.xml
 htmlcov/
 
+# Local plans, progress notes, and publication drafts
+/docs/internal/
+/docs/plans/
+/计划书/
+/开发计划/
+/工作进度说明/
+/发布文案/
+/*开发计划*.md
+/docs/*开发计划*.md
+
+# Local test outputs (keep test code and fixtures tracked)
+test-results/
+test-reports/
+test-artifacts/
+/tests/results/
+/tests/reports/
+/tests/artifacts/
+/测试过程/
+/junit.xml
+
 # Local scratch and generated reports
 .tmp/
 tests/.scratch/
 examples/demo-warehouse/.scratch/
 metriccontract-reports/
 metriccontract-report.md
+metriccontract-report.html
 metriccontract-error.log
 .metriccontract-*.bak
 *.log
