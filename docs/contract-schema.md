@@ -8,7 +8,7 @@
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `version` | `1` | 是 | 当前只接受 `1` |
-| `defaults.dialect` | string | 否 | `hive` / `doris` / `presto` / `clickhouse` / `spark` / `trino`，默认 `hive` |
+| `defaults.dialect` | string | 否 | `hive` / `doris` / `presto` / `clickhouse` / `spark` / `trino` / `tsql` / `mysql` / `postgres` / `oracle`，默认 `hive`。别名见[方言说明](dialect-notes.md) |
 | `defaults.timezone` | string | 否 | 默认时区，写入指纹 |
 | `defaults.currency` | string | 否 | 默认币种，写入指纹 |
 | `sql_paths` | list[string] | 否 | 目录、文件或 glob（相对契约文件） |
@@ -95,13 +95,13 @@ exclude:
 
 以下差异视为噪音，不产生指纹变化：
 
-- SQL 关键字、函数名、标识符大小写；
+- SQL 关键字、函数名及未加引号的标识符大小写；
 - SQL 结构中的空白、换行和可证明冗余的括号；
 - 表别名与列限定符（过滤/表达式比较时）；
 - `IN (...)` 元素顺序；
 - `AND` / `OR` 连接项顺序；
 - 数字字面量形式（`1` / `1.0`）；
-- `DATE '2020-01-01'` 与 `'2020-01-01'`；
+- 原有六种数仓方言中，`DATE '2020-01-01'` 与 `'2020-01-01'`；
 - `GROUP BY` 序号与对应投影表达式。
 
 以下差异会保留：
@@ -113,6 +113,8 @@ exclude:
 - join 的表；
 - 去重键；
 - 币种、时区。
+
+`tsql`、`mysql`、`postgres`、`oracle` 的表达式按契约方言序列化，保留引号内的标识符及类型转换，不换用 Hive 语法。识别出的日期分组表达式、行数限制及受其影响的排序记录在 `extras` 中。
 
 **旧基线兼容**：契约格式保持不变，不自动重写。旧版本可能已把部分括号或字符串内容归一化掉，不能从指纹反推原 SQL。若这些指标在首次复检时产生差异，先用原始基准 SQL 核实，再有针对地预览并接受变更。
 

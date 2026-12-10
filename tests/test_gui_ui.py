@@ -11,7 +11,7 @@ from time import monotonic, sleep
 from unittest import mock
 
 from metriccontract.checker import init_from_path
-from metriccontract.config import write_contract_file
+from metriccontract.config import load_contract, write_contract_file
 from metriccontract.gui_model import GuiController
 from metriccontract.models import CheckItem, CheckReport, FieldChange, MetricDiff, Severity
 
@@ -91,6 +91,32 @@ class GuiUiTest(unittest.TestCase):
         self.assertEqual(len(app.imported_paths), 3)
         app._clear_paths()
         self.assertEqual(app.imported_paths, [])
+
+    def test_default_contract_uses_selected_sql_dialect(self) -> None:
+        sql = write(
+            self.root / "revenue.sql",
+            "SELECT TOP (5) SUM([amount]) AS revenue FROM [dbo].[orders]\nGO",
+        )
+        config = self.root / "metriccontract.yaml"
+        app = MetricContractApp(self.window, config_path=config, paths=[sql])
+        app.dialect_combo.set("SQL Server (T-SQL)")
+        with (
+            mock.patch("metriccontract.gui.filedialog.asksaveasfilename", return_value=str(config)),
+            mock.patch("metriccontract.gui.messagebox.showinfo") as info,
+            mock.patch("metriccontract.gui.messagebox.showerror") as error,
+        ):
+            app._create_default_contract()
+            self._wait_for_check(app)
+        info.assert_called_once()
+        error.assert_not_called()
+        self.assertEqual(load_contract(config).defaults.dialect, "tsql")
+        assert app.report is not None
+        self.assertEqual(app.report.items[0].status, "pass")
+
+        app.dialect_combo.set("MySQL")
+        self._run_check(app)
+        assert app.report is not None
+        self.assertEqual(app.report.items[0].status, "pass")
 
     def test_removing_import_and_switching_contract_marks_old_results_stale(self) -> None:
         config = self.demo / "metriccontract.yaml"

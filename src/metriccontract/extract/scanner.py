@@ -17,7 +17,6 @@ from .candidate import extract_candidates
 from .sqlglot_adapter import (
     parse_error_line,
     parse_statements,
-    statement_start_lines,
     validate_dialect,
 )
 
@@ -183,7 +182,6 @@ def scan_paths(
                     severity="warn",
                 )
             )
-        starts = statement_start_lines(sql, dialect)
         try:
             statements = parse_statements(sql, dialect)
         except Exception as exc:
@@ -195,10 +193,7 @@ def scan_paths(
                 )
             )
             continue
-        for index, statement in enumerate(statements):
-            if statement is None:
-                continue
-            line = starts[index] if index < len(starts) else 1
+        for index, (statement, line) in enumerate(statements):
             try:
                 candidates = extract_candidates(
                     statement,

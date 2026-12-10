@@ -13,6 +13,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from .errors import ConfigError, DiffError
+from .extract.sqlglot_adapter import validate_dialect
 from .models import MetricFingerprint, SeverityRules
 
 
@@ -38,6 +39,11 @@ class DefaultsConfig(BaseModel):
     dialect: str = "hive"
     timezone: str | None = None
     currency: str | None = None
+
+    @field_validator("dialect")
+    @classmethod
+    def _canonical_dialect(cls, value: str) -> str:
+        return validate_dialect(value)
 
 
 class ExclusionsConfig(BaseModel):

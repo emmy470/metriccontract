@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Add SQL Server, MySQL, PostgreSQL, and Oracle dialects, including static
+  `SELECT ... INTO` extraction in simple Oracle PL/SQL blocks and procedures.
+- Choose the SQL dialect when generating a contract in the desktop app.
+  The new dialects preserve native expressions, date buckets, and row limits.
+
 ## [0.6.0] - 2026-12-09
 
 ### Added

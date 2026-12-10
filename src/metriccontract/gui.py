@@ -22,6 +22,7 @@ from .checker import AcceptResult
 from .config import ContractConfig
 from .errors import MetricContractError, StaleCheckError
 from .extract.scanner import ScanResult
+from .extract.sqlglot_adapter import SUPPORTED_DIALECTS
 from .gui_dashboard import (
     SEVERITY_COLORS,
     SEVERITY_LABELS,
@@ -47,6 +48,13 @@ BEFORE = "#f4f6fa"
 AFTER = "#ecf5ff"
 ALL_STATUSES = "全部状态"
 ALL_SEVERITIES = "全部等级"
+_DIALECT_LABELS = {
+    "tsql": "SQL Server (T-SQL)",
+    "mysql": "MySQL",
+    "postgres": "PostgreSQL",
+    "oracle": "Oracle / PL/SQL",
+}
+_DIALECT_CHOICES = {_DIALECT_LABELS.get(code, code): code for code in SUPPORTED_DIALECTS}
 
 _Result = TypeVar("_Result")
 
@@ -124,6 +132,7 @@ class MetricContractApp:
         self._icon_image = _set_window_icon(root)
 
         self.contract_var = tk.StringVar(root, value=str(config_path))
+        self.new_dialect_var = tk.StringVar(root, value="hive")
         self.reason_var = tk.StringVar(root)
         self.summary_var = tk.StringVar(root, value="尚未运行检查")
         self.status_var = tk.StringVar(root, value="就绪")
@@ -322,11 +331,25 @@ class MetricContractApp:
                 sticky="ew",
             )
         ttk.Label(contract_frame, textvariable=self.scope_var, style="Muted.Panel.TLabel").grid(
-            row=2, column=1, columnspan=4, sticky="w", pady=(self._px(3), 0)
+            row=2, column=1, sticky="w", pady=(self._px(3), 0)
         )
+        dialect_row = ttk.Frame(contract_frame, style="Panel.TFrame")
+        dialect_row.grid(row=2, column=2, columnspan=3, sticky="e", pady=(self._px(3), 0))
+        ttk.Label(dialect_row, text="新契约方言", style="Muted.Panel.TLabel").pack(
+            side=tk.LEFT, padx=(0, self._px(6))
+        )
+        self.dialect_combo = ttk.Combobox(
+            dialect_row,
+            textvariable=self.new_dialect_var,
+            values=tuple(_DIALECT_CHOICES),
+            state="readonly",
+            width=19,
+        )
+        self.dialect_combo.pack(side=tk.LEFT)
         self._input_controls: tuple[ttk.Widget, ...] = (
             self.check_button,
             self.contract_entry,
+            self.dialect_combo,
             choose,
             create,
             add_files,
@@ -807,7 +830,12 @@ class MetricContractApp:
         ):
             return
         self._start_work(
-            partial(controller.create_default_contract, target, overwrite=overwrite),
+            partial(
+                controller.create_default_contract,
+                target,
+                dialect=_DIALECT_CHOICES[self.new_dialect_var.get()],
+                overwrite=overwrite,
+            ),
             partial(self._on_default_contract, controller),
             "正在扫描 SQL 并生成默认契约…",
             "生成失败",
@@ -848,7 +876,7 @@ class MetricContractApp:
                 if suggested is not None and messagebox.askyesno(
                     "未找到契约",
                     f"当前契约不存在：\n{config_text or '（空）'}\n\n"
-                    f"是否根据导入 SQL 生成默认契约？\n{suggested}",
+                    f"是否按 {self.new_dialect_var.get()} 方言生成默认契约？\n{suggested}",
                     parent=self.root,
                 ):
                     self._generate_default_contract(controller, suggested)

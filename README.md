@@ -145,30 +145,6 @@ python scripts/build-desktop.py
 
 可执行文件和分平台 SHA256 清单默认保存在 `dist/desktop/`。已有同名文件时不会覆盖；可用 `--output-dir` 指定新目录。
 
-### 0.2.0 升级提示
-
-窗口函数与 CTE/子查询指标的指纹格式或语义上下文已修正；从 0.1.0 升级后，请重新生成或人工更新这些指标的 baseline。
-
-### 0.2.1 升级提示
-
-新增 `accept`、`exclude` 与 `--changed`，不改变已有指纹格式，因此从 0.2.0 升级无需重建 baseline。
-
-### 0.3.0 升级提示
-
-新增本地 GUI，不改变指纹格式或检查语义，因此从 0.2.x 升级无需重建 baseline。
-
-### 0.4.0 升级提示
-
-新增默认契约生成、可视化健康面板、LOGO 与单文件图标，不改变指纹格式；从 0.3.x 升级无需重建 baseline。
-
-### 0.4.1 升级提示
-
-修复同一 SQL 文件中带编号的同名指标误报缺失。保留原同名条目及自动生成记录的旧契约可直接复检。
-
-### 0.5.0 升级提示
-
-契约 YAML 结构不变，旧基线不会自动改写。首次升级请先复检；如出现新增差异，请对照生成原基线的 SQL，确认真实语义后再接受或更新。旧归一化丢弃的信息无法从 YAML 恢复。未扫描的指标不算缺失；无法唯一匹配或无法解析的定义不算通过。
-
 ### 从源码开发
 
 ```bash
@@ -211,6 +187,8 @@ metriccontract init \
 ```
 
 `init` 只产出**候选**：指标名来自 SQL 别名，没有别名时自动派生；生成后应人工确认名称、描述、owner 与 `source`。已有输出文件时默认拒绝覆盖，使用 `--force`。
+
+SQL Server、MySQL、PostgreSQL、Oracle 分别使用 `--dialect tsql`、`mysql`、`postgres`、`oracle`。`check`、`accept` 和 GitHub Action 会读取契约中的 `defaults.dialect`；一个契约对应一种方言。
 
 ### `check`
 
@@ -311,7 +289,7 @@ metriccontract gui \
 界面支持：
 
 - 选择契约文件；
-- 没有契约文件时，导入 SQL 后可直接运行检查，或点击「生成默认契约…」；默认契约会把当前 SQL 指纹登记为 baseline；
+- 没有契约文件时，导入 SQL 后先选「新契约方言」，再点击「生成默认契约…」或运行检查并确认生成；已有契约按其 `defaults.dialect` 检查，不受下拉框影响；
 - 多选导入 SQL 文件或目录；未导入时使用契约中的 `sql_paths` / `source`，导入后只扫描所选路径，未覆盖的指标显示为「未检查」；
 - 按指标查看通过、漂移、新增、缺失、未检查或无法判定；
 - 顶部健康概览显示状态计数、已判定项通过率和字段变更等级；
@@ -514,11 +492,11 @@ metriccontract report \
 
 **Q3：支持哪些方言？**
 
-当前版本覆盖 `hive`、`doris`、`presto`、`clickhouse`，并额外接受 `spark` / `trino`。见 [docs/dialect-notes.md](docs/dialect-notes.md)。
+当前开发版（`main`）接受 `hive`、`doris`、`presto`、`clickhouse`、`spark`、`trino`，以及 SQL Server（`tsql`）、`mysql`、PostgreSQL（`postgres`）、`oracle`。Oracle 支持普通 SQL，以及简单匿名块和存储过程中直接写出的静态 `SELECT ... INTO`；不分析动态 SQL 或过程控制流。详见 [方言说明](docs/dialect-notes.md)。新增方言与桌面下拉选择不包含在已发布的 v0.6.0 中。
 
 **Q4：SQL 解析失败怎么办？**
 
-`check` 会定位文件与行号，返回退出码 `2`；不会静默跳过解析错误。无法解析的方言特性可按文档降级为手工维护 baseline。
+`check` 会报告文件和可用行号，返回退出码 `2`。请先核对所选方言；如遇不支持的过程脚本，请将指标查询单独导出为 `.sql`，不要换用其他方言强行解析。
 
 **Q5：为什么 `init` 不直接改我的 SQL？**
 

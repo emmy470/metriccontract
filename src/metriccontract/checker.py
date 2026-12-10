@@ -30,6 +30,7 @@ from .extract.scanner import (
     path_matches_patterns,
     scan_paths,
 )
+from .extract.sqlglot_adapter import NATIVE_DIALECTS, validate_dialect
 from .models import (
     Candidate,
     CheckItem,
@@ -795,6 +796,7 @@ def init_from_paths(
     timezone: str | None = None,
     currency: str | None = None,
 ) -> tuple[ContractConfig, ScanResult]:
+    dialect = validate_dialect(dialect)
     sources: list[Path] = []
     for value in paths:
         source = Path(value)
@@ -811,6 +813,10 @@ def init_from_paths(
         timezone=timezone,
         currency=currency,
     )
+    if dialect in NATIVE_DIALECTS:
+        issue = next((item for item in scan.issues if item.severity == "error"), None)
+        if issue is not None:
+            raise ScanError(f"{issue.source}:{issue.line}: {issue.message}")
     output = Path(output_path)
     if not output.is_absolute():
         output = (Path.cwd() / output).resolve()

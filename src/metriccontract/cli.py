@@ -17,7 +17,7 @@ from .config import (
 from .diff.engine import compare_documents
 from .errors import MetricContractError
 from .extract.normalizer import normalize_fingerprint
-from .extract.sqlglot_adapter import validate_dialect
+from .extract.sqlglot_adapter import SUPPORTED_DIALECTS, validate_dialect
 from .integrations.exit_codes import EXIT_CONFIG_ERROR, EXIT_DRIFT, EXIT_OK
 from .models import CheckItem, CheckReport, MetricDiff
 from .report import render_html, render_json, render_markdown, render_text
@@ -46,7 +46,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     init_parser = subparsers.add_parser("init", help="扫描 SQL 并生成候选契约")
     init_parser.add_argument("--path", default=".", help="SQL 文件或目录（默认当前目录）")
-    init_parser.add_argument("--dialect", default="hive", help="SQL 方言（默认 hive）")
+    dialect_help = "SQL 方言（默认 hive）：" + ", ".join(SUPPORTED_DIALECTS)
+    init_parser.add_argument("--dialect", default="hive", help=dialect_help)
     init_parser.add_argument("--out", default="metriccontract.yaml", help="输出契约文件")
     init_parser.add_argument("--timezone", default=None, help="默认时区")
     init_parser.add_argument("--currency", default=None, help="默认币种")
@@ -117,7 +118,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default="warn",
         help="退出码触发等级",
     )
-    diff_parser.add_argument("--dialect", default="hive", help="解析方言")
+    diff_parser.add_argument("--dialect", default="hive", help=dialect_help)
 
     report_parser = subparsers.add_parser("report", help="生成 Markdown/HTML 报告")
     report_parser.add_argument("--config", default="metriccontract.yaml", help="契约文件")

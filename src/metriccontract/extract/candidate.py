@@ -13,6 +13,7 @@ from sqlglot.optimizer.scope import Scope, build_scope
 from ..models import Candidate, MetricFingerprint
 from .normalizer import (
     column_names,
+    identifier_name,
     infer_grain_from_expression,
     infer_rolling_window,
     infer_time_column_from_predicates,
@@ -21,6 +22,7 @@ from .normalizer import (
     normalize_predicate,
     split_conjunction,
 )
+from .sqlglot_adapter import NATIVE_DIALECTS
 
 _ALIAS_SAFE_RE = re.compile(r"[^\w\u4e00-\u9fff]+", re.UNICODE)
 
@@ -34,6 +36,8 @@ def _table_name(node: exp.Expression | None, dialect: str) -> str:
     if node is None:
         return ""
     if isinstance(node, exp.Table):
+        if dialect in NATIVE_DIALECTS:
+            return ".".join(identifier_name(part, dialect) for part in node.parts)
         parts = [part for part in (node.catalog, node.db, node.name) if part]
         return ".".join(str(part).lower() for part in parts)
     if isinstance(node, exp.Subquery):
@@ -71,7 +75,7 @@ def _join_names(select: exp.Select, dialect: str) -> tuple[str, ...]:
         using = join.args.get("using")
         if using:
             columns = sorted(
-                str(item.name).lower() for item in using if isinstance(item, exp.Expression)
+                identifier_name(item, dialect) for item in using if isinstance(item, exp.Expression)
             )
             result.add(f"{label} USING ({', '.join(columns)})")
         else:
@@ -122,13 +126,18 @@ def _direct_source_scopes(select: exp.Select, scope: Scope) -> list[Scope]:
         if isinstance(join, exp.Join) and isinstance(join.this, exp.Expression):
             nodes.append(join.this)
     for node in nodes:
-        alias = str(node.alias_or_name).lower()
-        selected = scope.selected_sources.get(alias)
-        source = selected[1] if selected is not None else scope.sources.get(alias)
+        source = _scope_source(scope, str(node.alias_or_name))
         if isinstance(source, Scope) and id(source) not in seen:
             seen.add(id(source))
             result.append(source)
     return result
+
+
+def _scope_source(scope: Scope, alias: str) -> Scope | exp.Expression | None:
+    selected = scope.selected_sources.get(alias) or scope.selected_sources.get(alias.lower())
+    if selected is not None:
+        return selected[1]
+    return scope.sources.get(alias) or scope.sources.get(alias.lower())
 
 
 def _resolve_model(
@@ -144,9 +153,7 @@ def _resolve_model(
     if not from_clause or not isinstance(from_clause.this, exp.Expression):
         return ""
     node = from_clause.this
-    alias = str(node.alias_or_name).lower()
-    selected = scope.selected_sources.get(alias)
-    source = selected[1] if selected is not None else scope.sources.get(alias)
+    source = _scope_source(scope, str(node.alias_or_name))
     if isinstance(source, Scope) and isinstance(source.expression, exp.Select):
         return _resolve_model(source.expression, source, dialect, seen)
     if isinstance(node, exp.Table):
@@ -195,11 +202,20 @@ def _resolve_group_alias(node: exp.Expression, scope: Scope | None) -> exp.Expre
     return node
 
 
-def _group_expressions(select: exp.Select) -> list[exp.Expression]:
+def _group_expressions(select: exp.Select, dialect: str) -> list[exp.Expression]:
     group = select.args.get("group")
     if not group:
         return []
     result: list[exp.Expression] = []
+    aliases = (
+        {
+            identifier_name(projection.args["alias"], dialect): projection.this
+            for projection in select.expressions
+            if isinstance(projection, exp.Alias)
+        }
+        if dialect in {"mysql", "postgres"}
+        else {}
+    )
     for node in group.expressions:
         if isinstance(node, exp.Literal) and node.is_number:
             try:
@@ -213,6 +229,8 @@ def _group_expressions(select: exp.Select) -> list[exp.Expression]:
                 continue
         if isinstance(node, exp.Alias):
             result.append(node.this)
+        elif isinstance(node, exp.Column) and not node.table:
+            result.append(aliases.get(identifier_name(node.this, dialect), node))
         else:
             result.append(node)
     return result
@@ -221,36 +239,39 @@ def _group_expressions(select: exp.Select) -> list[exp.Expression]:
 def _time_grain(
     select: exp.Select,
     filters: tuple[str, ...],
+    dialect: str,
     *,
     scope: Scope | None = None,
 ) -> tuple[str, str | None, dict[str, str]]:
     extras: dict[str, str] = {}
     grain = "none"
     time_column: str | None = None
-    for node in _group_expressions(select):
+    for node in _group_expressions(select, dialect):
         node = _resolve_group_alias(node, scope)
-        candidate_grain, candidate_column = infer_grain_from_expression(node)
+        candidate_grain, candidate_column = infer_grain_from_expression(node, dialect=dialect)
         if candidate_grain:
             grain = candidate_grain
             time_column = candidate_column
+            if dialect in NATIVE_DIALECTS:
+                extras["time_bucket"] = normalize_expression(node, dialect=dialect)
             break
 
-    rolling = infer_rolling_window(filters)
+    rolling = infer_rolling_window(filters, dialect=dialect)
     if rolling:
         if grain == "none":
             grain = rolling
         else:
             extras["rolling_window"] = rolling
     if time_column is None:
-        time_column = infer_time_column_from_predicates(filters)
+        time_column = infer_time_column_from_predicates(filters, dialect=dialect)
     return grain, time_column, extras
 
 
-def _distinct_keys(node: exp.Expression) -> tuple[str, ...]:
+def _distinct_keys(node: exp.Expression, dialect: str) -> tuple[str, ...]:
     result: set[str] = set()
     for distinct in node.find_all(exp.Distinct):
         for column in distinct.find_all(exp.Column):
-            result.add(str(column.name).lower())
+            result.add(identifier_name(column.this, dialect))
     return tuple(sorted(result))
 
 
@@ -350,6 +371,18 @@ def _iter_selects(statement: exp.Expression) -> Iterable[exp.Select]:
             yield select
 
 
+def _query_slice(select: exp.Select, dialect: str) -> dict[str, str]:
+    if dialect not in NATIVE_DIALECTS or not (
+        select.args.get("limit") or select.args.get("offset")
+    ):
+        return {}
+    return {
+        f"query.{key}": normalize_expression(select.args[key], dialect=dialect)
+        for key in ("limit", "offset", "order")
+        if isinstance(select.args.get(key), exp.Expression)
+    }
+
+
 def extract_candidates(
     statement: exp.Expression,
     *,
@@ -393,8 +426,9 @@ def extract_candidates(
             aggregate = _aggregate_kind(expression)
             if aggregate == "unknown":
                 continue
-            grain, time_column, extras = _time_grain(select, filters, scope=scope)
+            grain, time_column, extras = _time_grain(select, filters, dialect, scope=scope)
             extras.update(_window_extras(expression, dialect))
+            extras.update(_query_slice(select, dialect))
             fingerprint = MetricFingerprint(
                 metric=_derive_name(expression, aggregate, alias),
                 model=model,
@@ -403,7 +437,7 @@ def extract_candidates(
                 filters=filters,
                 time_grain=grain,
                 time_column=time_column,
-                distinct_keys=_distinct_keys(expression),
+                distinct_keys=_distinct_keys(expression, dialect),
                 joins=joins,
                 currency=currency,
                 timezone=timezone,
