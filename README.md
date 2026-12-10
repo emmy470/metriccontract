@@ -97,28 +97,28 @@ pipx install "git+https://github.com/emmy470/metriccontract.git"
 
 ### 独立桌面版（免 Python）
 
-从 [v0.6.0 发布页](https://github.com/emmy470/metriccontract/releases/tag/v0.6.0)下载对应架构的应用：
+从 [v0.7.0 发布页](https://github.com/emmy470/metriccontract/releases/tag/v0.7.0)下载对应架构的应用：
 
 | 平台 | 下载 | 使用方式 |
 |---|---|---|
-| Windows x64 | [GUI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.6.0/metriccontract-0.6.0-windows-x86_64-gui.exe) | 打开时不弹出控制台；已在 Windows 11 实测 |
-| Windows x64 | [CLI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.6.0/metriccontract-0.6.0-windows-x86_64.exe) | 在 PowerShell/CMD 中运行，适合脚本和 CI |
-| Linux x86_64 | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v0.6.0/metriccontract-0.6.0-linux-x86_64-gui.tar.gz) | 解包后为单文件；已在 Ubuntu 22.04 / 24.04 的 X11 测试环境实测 |
+| Windows x64 | [GUI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.7.0/metriccontract-0.7.0-windows-x86_64-gui.exe) | 打开时不弹出控制台 |
+| Windows x64 | [CLI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.7.0/metriccontract-0.7.0-windows-x86_64.exe) | 在 PowerShell/CMD 中运行，适合脚本和 CI |
+| Linux x86_64 | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v0.7.0/metriccontract-0.7.0-linux-x86_64-gui.tar.gz) | 解包后为单文件，需图形会话 |
 
-运行前请从发布页下载 [SHA256 校验清单](https://github.com/emmy470/metriccontract/releases/download/v0.6.0/SHA256SUMS.txt)。Windows 文件未签名，若 SmartScreen 提示未知发布者，请核对文件哈希再运行。
+运行前请从发布页下载 [SHA256 校验清单](https://github.com/emmy470/metriccontract/releases/download/v0.7.0/SHA256SUMS.txt)。Windows 文件未签名，若 SmartScreen 提示未知发布者，请核对文件哈希再运行。
 
 ```powershell
-Get-FileHash -Path .\metriccontract-0.6.0-windows-x86_64*.exe -Algorithm SHA256
-.\metriccontract-0.6.0-windows-x86_64.exe --version
-.\metriccontract-0.6.0-windows-x86_64.exe check --config metriccontract.yaml
+Get-FileHash -Path .\metriccontract-0.7.0-windows-x86_64*.exe -Algorithm SHA256
+.\metriccontract-0.7.0-windows-x86_64.exe --version
+.\metriccontract-0.7.0-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
 Linux 需要图形会话、glibc 和系统图形库。中文字体缺失时可安装 `fonts-noto-cjk`。下载归档和清单后，在同一目录运行：
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS.txt
-tar -xzf metriccontract-0.6.0-linux-x86_64-gui.tar.gz
-./metriccontract-0.6.0-linux-x86_64-gui
+tar -xzf metriccontract-0.7.0-linux-x86_64-gui.tar.gz
+./metriccontract-0.7.0-linux-x86_64-gui
 ```
 
 如需在应用菜单中启动，可在 `~/.local/share/applications/metriccontract.desktop` 保存以下内容。`Exec` 要填实际可执行文件的绝对路径；`Terminal=false` 不打开终端。
@@ -127,7 +127,7 @@ tar -xzf metriccontract-0.6.0-linux-x86_64-gui.tar.gz
 [Desktop Entry]
 Type=Application
 Name=MetricContract
-Exec=/home/yourname/.local/bin/metriccontract-0.6.0-linux-x86_64-gui
+Exec=/home/yourname/.local/bin/metriccontract-0.7.0-linux-x86_64-gui
 Terminal=false
 Categories=Development;
 ```
@@ -417,7 +417,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: emmy470/metriccontract/action@v0.6.0
+      - uses: emmy470/metriccontract/action@v0.7.0
         with:
           config: metriccontract.yaml
           comment: true
@@ -431,7 +431,7 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-  - uses: emmy470/metriccontract/action@v0.6.0
+  - uses: emmy470/metriccontract/action@v0.7.0
     with:
       changed: true
       base_ref: ${{ github.event.pull_request.base.sha }}
@@ -492,7 +492,7 @@ metriccontract report \
 
 **Q3：支持哪些方言？**
 
-当前开发版（`main`）接受 `hive`、`doris`、`presto`、`clickhouse`、`spark`、`trino`，以及 SQL Server（`tsql`）、`mysql`、PostgreSQL（`postgres`）、`oracle`。Oracle 支持普通 SQL，以及简单匿名块和存储过程中直接写出的静态 `SELECT ... INTO`；不分析动态 SQL 或过程控制流。详见 [方言说明](docs/dialect-notes.md)。新增方言与桌面下拉选择不包含在已发布的 v0.6.0 中。
+当前版本接受 `hive`、`doris`、`presto`、`clickhouse`、`spark`、`trino`，以及 SQL Server（`tsql`）、`mysql`、PostgreSQL（`postgres`）、`oracle`。Oracle 支持普通 SQL，以及简单匿名块和存储过程中直接写出的静态 `SELECT ... INTO`；不分析动态 SQL 或过程控制流。详见 [方言说明](docs/dialect-notes.md)。
 
 **Q4：SQL 解析失败怎么办？**
 
@@ -533,6 +533,7 @@ dbt tests 验证数据质量；`metriccontract` 验证「指标定义本身是�
 - **v0.4.1**：已完成，修复同名指标误报缺失及基线匹配。
 - **v0.5.0**：指标判定准确性加固、后台扫描与并排差异、Windows / Linux 独立桌面版。
 - **v0.6.0**：导入范围管理、搜索筛选与完整差异复制、预览并备份后写回基线。
+- **v0.7.0**：支持 SQL Server、MySQL、PostgreSQL、Oracle 和部分 PL/SQL；桌面版可选方言生成契约。
 - **后续**：SARIF / JUnit、GitLab CI / pre-commit。
 - **v1.0 候选**：CSV/Parquet 导出与仓库口径对比，连接「SQL 口径」与「结果口径」。
 
