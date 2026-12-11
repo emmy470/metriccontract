@@ -1,0 +1,101 @@
+name: attach desktop release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing annotated release tag
+        required: true
+        type: string
+      desktop_run:
+        description: Successful desktop build run ID for the tag
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ inputs.tag }}
+
+jobs:
+  attach:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+      BUILD_RUN: ${{ inputs.desktop_run }}
+    steps:
+      - name: Verify tag, build, and draft
+        id: source
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          repo="repos/$GH_REPO"
+          tag_object=$(gh api "$repo/git/ref/tags/$TAG" --jq '.object | select(.type == "tag") | .sha')
+          [[ "$tag_object" =~ ^[a-f0-9]{40}$ ]]
+          commit=$(gh api "$repo/git/tags/$tag_object" --jq '.object | select(.type == "commit") | .sha')
+          [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
+          gh api "$repo/actions/runs/$BUILD_RUN" | jq -e --arg tag "$TAG" --arg commit "$commit" '
+            .path == ".github/workflows/desktop-build.yml" and .event == "push" and
+            .head_branch == $tag and .head_sha == $commit and .conclusion == "success"' >/dev/null
+          gh api "$repo/actions/workflows/ci.yml/runs?head_sha=$commit&event=push&branch=main&status=success" |
+            jq -e '.workflow_runs | length > 0' >/dev/null
+          release=$(gh api "$repo/releases?per_page=100" | jq -er --arg tag "$TAG" --arg commit "$commit" '
+            [.[] | select(.tag_name == $tag and .target_commitish == $commit and .draft and (.prerelease | not))] |
+            select(length == 1) | .[0].id')
+          [[ "$release" =~ ^[0-9]+$ ]]
+          printf 'release_id=%s\n' "$release" >> "$GITHUB_OUTPUT"
+
+      - name: Verify archives and attach release files
+        env:
+          RELEASE_ID: ${{ steps.source.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d)"
+          repo="repos/$GH_REPO"
+          version=${TAG#v}
+          windows_gui="metriccontract-$version-windows-x86_64-gui.exe"
+          windows_cli="metriccontract-$version-windows-x86_64.exe"
+          linux_gui="metriccontract-$version-linux-x86_64-gui"
+          windows_manifest=SHA256SUMS-windows-x86_64.txt
+          artifacts=$(gh api "$repo/actions/runs/$BUILD_RUN/artifacts?per_page=100")
+          for platform in windows linux; do
+            artifact=$(jq -cer --arg name "desktop-$platform-x86_64" '
+              [.artifacts[] | select(.name == $name and (.expired | not))] | select(length == 1) | .[0]' <<< "$artifacts")
+            artifact_id=$(jq -r '.id' <<< "$artifact")
+            checksum=$(jq -r '.digest' <<< "$artifact")
+            [[ "$artifact_id" =~ ^[0-9]+$ && "$checksum" =~ ^sha256:[a-f0-9]{64}$ ]]
+            curl --fail --silent --show-error --location --retry 2 --max-time 90 \
+              -H "Authorization: Bearer $GH_TOKEN" -o "$platform.zip" \
+              "https://api.github.com/$repo/actions/artifacts/$artifact_id/zip"
+            printf '%s  %s\n' "${checksum#sha256:}" "$platform.zip" | sha256sum --check -
+          done
+          [[ $(unzip -Z1 windows.zip | sort) == "$(printf '%s\n' "$windows_gui" "$windows_cli" "$windows_manifest" | sort)" ]]
+          [[ $(unzip -Z1 linux.zip) == "$linux_gui.tar.gz" ]]
+          unzip -q windows.zip
+          unzip -q linux.zip
+          sha256sum "$windows_gui" "$windows_cli" | cmp - <(tr -d '\r' < "$windows_manifest")
+          [[ $(tar -tzf "$linux_gui.tar.gz") == "$linux_gui" ]]
+          sha256sum "$windows_gui" "$windows_cli" "$linux_gui.tar.gz" > SHA256SUMS.txt
+
+          before=$(gh api "$repo/releases/$RELEASE_ID")
+          jq -e '.draft and (.prerelease | not)' <<< "$before" >/dev/null
+          for file in "$windows_gui" "$windows_cli" "$linux_gui.tar.gz" SHA256SUMS.txt; do
+            sha=$(sha256sum "$file" | cut -d' ' -f1)
+            size=$(stat -c '%s' "$file")
+            asset=$(jq -c --arg name "$file" '.assets[] | select(.name == $name)' <<< "$before")
+            if [[ -z "$asset" ]]; then
+              asset=$(curl --fail --silent --show-error --max-time 120 \
+                -H "Authorization: Bearer $GH_TOKEN" -H 'Content-Type: application/octet-stream' \
+                --data-binary "@$file" "https://uploads.github.com/$repo/releases/$RELEASE_ID/assets?name=$file")
+            fi
+            jq -e --arg name "$file" --arg digest "sha256:$sha" --argjson size "$size" '
+              .name == $name and .state == "uploaded" and .digest == $digest and .size == $size' \
+              <<< "$asset" >/dev/null
+            printf 'Verified attachment: %s (%s bytes, sha256:%s)\n' "$file" "$size" "$sha"
+          done
