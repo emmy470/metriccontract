@@ -6,7 +6,7 @@
 
 **给数据指标口径写单元测试。**
 
-扫描数仓 SQL，把 `SUM / COUNT DISTINCT / WHERE / GROUP BY / JOIN` 抽成语义指纹；改动 SQL 后与基线比对，在 PR 阶段指出「GMV 的哪条口径变了」，并用稳定退出码拦截。
+扫描数仓 SQL，把聚合、去重键、过滤、JOIN 和可识别的时间分组抽成语义指纹；改动 SQL 后与基线比对，在 PR 阶段指出「GMV 的哪条口径变了」，并用稳定退出码拦截。
 
 [![CI](https://github.com/emmy470/metriccontract/actions/workflows/ci.yml/badge.svg)](https://github.com/emmy470/metriccontract/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/metriccontract.svg)](https://pypi.org/project/metriccontract/)
@@ -97,28 +97,28 @@ pipx install "git+https://github.com/emmy470/metriccontract.git"
 
 ### 独立桌面版（免 Python）
 
-从 [v0.7.0 发布页](https://github.com/emmy470/metriccontract/releases/tag/v0.7.0)下载对应架构的应用：
+从 [v0.7.1 发布页](https://github.com/emmy470/metriccontract/releases/tag/v0.7.1)下载对应架构的应用：
 
 | 平台 | 下载 | 使用方式 |
 |---|---|---|
-| Windows x64 | [GUI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.7.0/metriccontract-0.7.0-windows-x86_64-gui.exe) | 打开时不弹出控制台 |
-| Windows x64 | [CLI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.7.0/metriccontract-0.7.0-windows-x86_64.exe) | 在 PowerShell/CMD 中运行，适合脚本和 CI |
-| Linux x86_64 | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v0.7.0/metriccontract-0.7.0-linux-x86_64-gui.tar.gz) | 解包后为单文件，需图形会话 |
+| Windows x64 | [GUI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.7.1/metriccontract-0.7.1-windows-x86_64-gui.exe) | 打开时不弹出控制台 |
+| Windows x64 | [CLI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.7.1/metriccontract-0.7.1-windows-x86_64.exe) | 在 PowerShell/CMD 中运行，适合脚本和 CI |
+| Linux x86_64 | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v0.7.1/metriccontract-0.7.1-linux-x86_64-gui.tar.gz) | 解包后为单文件，需图形会话 |
 
-运行前请从发布页下载 [SHA256 校验清单](https://github.com/emmy470/metriccontract/releases/download/v0.7.0/SHA256SUMS.txt)。Windows 文件未签名，若 SmartScreen 提示未知发布者，请核对文件哈希再运行。
+运行前请从发布页下载 [SHA256 校验清单](https://github.com/emmy470/metriccontract/releases/download/v0.7.1/SHA256SUMS.txt)。Windows 文件未签名，若 SmartScreen 提示未知发布者，请核对文件哈希再运行。
 
 ```powershell
-Get-FileHash -Path .\metriccontract-0.7.0-windows-x86_64*.exe -Algorithm SHA256
-.\metriccontract-0.7.0-windows-x86_64.exe --version
-.\metriccontract-0.7.0-windows-x86_64.exe check --config metriccontract.yaml
+Get-FileHash -Path .\metriccontract-0.7.1-windows-x86_64*.exe -Algorithm SHA256
+.\metriccontract-0.7.1-windows-x86_64.exe --version
+.\metriccontract-0.7.1-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
 Linux 需要图形会话、glibc 和系统图形库。中文字体缺失时可安装 `fonts-noto-cjk`。下载归档和清单后，在同一目录运行：
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS.txt
-tar -xzf metriccontract-0.7.0-linux-x86_64-gui.tar.gz
-./metriccontract-0.7.0-linux-x86_64-gui
+tar -xzf metriccontract-0.7.1-linux-x86_64-gui.tar.gz
+./metriccontract-0.7.1-linux-x86_64-gui
 ```
 
 如需在应用菜单中启动，可在 `~/.local/share/applications/metriccontract.desktop` 保存以下内容。`Exec` 要填实际可执行文件的绝对路径；`Terminal=false` 不打开终端。
@@ -127,7 +127,7 @@ tar -xzf metriccontract-0.7.0-linux-x86_64-gui.tar.gz
 [Desktop Entry]
 Type=Application
 Name=MetricContract
-Exec=/home/yourname/.local/bin/metriccontract-0.7.0-linux-x86_64-gui
+Exec=/home/yourname/.local/bin/metriccontract-0.7.1-linux-x86_64-gui
 Terminal=false
 Categories=Development;
 ```
@@ -186,7 +186,9 @@ metriccontract init \
   --currency CNY
 ```
 
-`init` 只产出**候选**：指标名来自 SQL 别名，没有别名时自动派生；生成后应人工确认名称、描述、owner 与 `source`。已有输出文件时默认拒绝覆盖，使用 `--force`。
+`init` 只产出**候选**：指标名来自 SQL 别名，没有别名时自动派生；生成后应人工确认名称、描述、owner 与 `source`。已有输出文件时默认拒绝覆盖，可用 `--force` 显式覆盖。
+
+任一 SQL 扫描出错时，`init` 返回 `2`，不创建或覆盖契约。`--force` 和 `--dry-run` 均不能跳过扫描错误。
 
 SQL Server、MySQL、PostgreSQL、Oracle 分别使用 `--dialect tsql`、`mysql`、`postgres`、`oracle`。`check`、`accept` 和 GitHub Action 会读取契约中的 `defaults.dialect`；一个契约对应一种方言。
 
@@ -417,7 +419,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: emmy470/metriccontract/action@v0.7.0
+      - uses: emmy470/metriccontract/action@v0.7.1
         with:
           config: metriccontract.yaml
           comment: true
@@ -431,7 +433,7 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-  - uses: emmy470/metriccontract/action@v0.7.0
+  - uses: emmy470/metriccontract/action@v0.7.1
     with:
       changed: true
       base_ref: ${{ github.event.pull_request.base.sha }}
@@ -533,6 +535,7 @@ dbt tests 验证数据质量；`metriccontract` 验证「指标定义本身是�
 - **v0.4.1**：已完成，修复同名指标误报缺失及基线匹配。
 - **v0.5.0**：指标判定准确性加固、后台扫描与并排差异、Windows / Linux 独立桌面版。
 - **v0.6.0**：导入范围管理、搜索筛选与完整差异复制、预览并备份后写回基线。
+- **v0.7.1**：修复建表、建视图、写表查询的 CTE 追踪与部分日期粒度识别；扫描错误时禁止生成或覆盖契约。
 - **v0.7.0**：支持 SQL Server、MySQL、PostgreSQL、Oracle 和部分 PL/SQL；桌面版可选方言生成契约。
 - **后续**：SARIF / JUnit、GitLab CI / pre-commit。
 - **v1.0 候选**：CSV/Parquet 导出与仓库口径对比，连接「SQL 口径」与「结果口径」。

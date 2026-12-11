@@ -101,12 +101,13 @@ def run_cli(
     args: list[str],
     *,
     cwd: Path | None = None,
+    stdio_encoding: str = "utf-8",
 ) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env = _clean_git_env(env)
     existing = env.get("PYTHONPATH")
     env["PYTHONPATH"] = str(SRC) + (os.pathsep + _absolute_pythonpath(existing) if existing else "")
-    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONIOENCODING"] = stdio_encoding
     if env.get("COVERAGE_PROCESS_START"):
         # Subprocesses otherwise write coverage data into their temporary cwd,
         # where the parent's ``coverage combine`` cannot see it.

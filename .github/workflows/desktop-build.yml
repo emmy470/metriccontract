@@ -1,0 +1,65 @@
+name: desktop build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+      - name: Build standalone applications
+        run: |
+          python -m pip install ".[exe]"
+          python scripts/build-desktop.py
+      - name: Verify packaged GUI and CLI
+        run: |
+          $gui = Get-ChildItem dist/desktop/*-gui.exe
+          $cli = Get-ChildItem dist/desktop/*.exe | Where-Object Name -NotLike '*-gui.exe'
+          $process = Start-Process -FilePath $gui.FullName -ArgumentList '--check-runtime' -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          & $cli.FullName check --config examples/demo-warehouse/metriccontract.yaml
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-x86_64
+          path: |
+            dist/desktop/*.exe
+            dist/desktop/SHA256SUMS-windows-x86_64.txt
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+      - name: Build standalone application
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libtk8.6 xvfb xauth
+          python -m pip install ".[exe]"
+          python scripts/build-desktop.py
+      - name: Verify and archive packaged GUI
+        run: |
+          cd dist/desktop
+          app=$(basename metriccontract-*-gui)
+          test "$(stat -c '%a' "$app")" = 755
+          xvfb-run -a env -u PYTHONPATH -u PYTHONHOME -u VIRTUAL_ENV PATH=/nonexistent "./$app" --check-runtime
+          tar -czf "$app.tar.gz" "$app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux-x86_64
+          path: dist/desktop/*.tar.gz
+          if-no-files-found: error

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from io import TextIOWrapper
 from pathlib import Path
 from typing import Literal
 
@@ -154,6 +155,13 @@ def _render_report(report: CheckReport, fmt: str, *, ci: bool = False) -> str:
     return render_text(report, ci=ci)
 
 
+def _print_report(output: str) -> None:
+    stream = sys.stdout
+    if isinstance(stream, TextIOWrapper) and not stream.isatty():
+        stream.reconfigure(encoding="utf-8")
+    print(output, end="" if output.endswith("\n") else "\n")
+
+
 def _diff_status(diff: MetricDiff) -> Literal["pass", "drift", "new", "missing"]:
     if diff.new_metric:
         return "new"
@@ -256,8 +264,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
     except (MetricContractError, ValueError) as exc:
         print(f"错误: {exc}", file=sys.stderr)
         return EXIT_CONFIG_ERROR
-    output = _render_report(report, args.format, ci=args.ci)
-    print(output, end="" if output.endswith("\n") else "\n")
+    _print_report(_render_report(report, args.format, ci=args.ci))
     return _report_exit_code(report, args.fail_on)
 
 
@@ -273,8 +280,7 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     except (MetricContractError, ValueError) as exc:
         print(f"错误: {exc}", file=sys.stderr)
         return EXIT_CONFIG_ERROR
-    output = _render_report(report, args.format, ci=False)
-    print(output, end="" if output.endswith("\n") else "\n")
+    _print_report(_render_report(report, args.format))
     return _report_exit_code(report, args.fail_on)
 
 

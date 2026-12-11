@@ -389,18 +389,14 @@ def infer_grain_from_expression(
     if isinstance(node, exp.Paren):
         return infer_grain_from_expression(node.this, dialect=dialect)
 
-    date_trunc_cls = getattr(exp, "DateTrunc", None)
-    if (date_trunc_cls is not None and isinstance(node, date_trunc_cls)) or (
-        dialect in NATIVE_DIALECTS and isinstance(node, exp.TimestampTrunc)
-    ):
+    if isinstance(node, (exp.DateTrunc, exp.TimestampTrunc)):
         unit = _literal_value(node.args.get("unit")) if node.args.get("unit") else None
         return _unit_grain(unit, dialect), _first_column(node.this, dialect)
 
     time_to_str_cls = getattr(exp, "TimeToStr", None)
     if time_to_str_cls is not None and isinstance(node, time_to_str_cls):
         fmt = _literal_value(node.args.get("format")) if node.args.get("format") else None
-        grain = _strftime_grain(fmt) if dialect in NATIVE_DIALECTS else _grain_from_format(fmt)
-        return grain, _first_column(node.this, dialect)
+        return _strftime_grain(fmt), _first_column(node.this, dialect)
 
     if dialect == "mysql" and isinstance(node, exp.Date):
         return "day", _first_column(node.this, dialect)

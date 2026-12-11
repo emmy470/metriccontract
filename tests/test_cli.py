@@ -99,6 +99,31 @@ class CliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("已存在", result.stderr)
 
+    def test_init_does_not_write_a_partial_contract(self) -> None:
+        source = write(
+            self.root / "sql" / "orders.sql", "SELECT COUNT(*) AS orders_count FROM orders;"
+        )
+        self._init()
+        baseline = self.root / "metriccontract.yaml"
+        original = baseline.read_bytes()
+        self.assertIn(b"orders_count", original)
+        write(source, "SELECT COUNT( FROM ;")
+
+        for output, options in (
+            ("new.yaml", []),
+            (baseline.name, ["--force"]),
+            ("preview.yaml", ["--dry-run"]),
+        ):
+            with self.subTest(output=output, options=options):
+                result = run_cli(
+                    ["init", "--path", "sql", "--out", output, *options], cwd=self.root
+                )
+                self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
+                self.assertIn("sql/orders.sql:1: SQL 解析失败", result.stderr)
+                self.assertEqual(baseline.read_bytes(), original)
+                if output != baseline.name:
+                    self.assertFalse((self.root / output).exists())
+
     def test_init_dry_run_does_not_write(self) -> None:
         write(self.sql, GMV_SQL)
         result = run_cli(
@@ -114,6 +139,19 @@ class CliTest(unittest.TestCase):
         result = run_cli(["check"], cwd=self.root)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("未发现口径漂移", result.stdout)
+
+    def test_check_markdown_redirect_stays_utf8_under_gbk(self) -> None:
+        self._init()
+        command = ["check", "--config", "metriccontract.yaml", "--format", "markdown"]
+        unchanged = run_cli(command, cwd=self.root, stdio_encoding="gbk")
+        self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
+        self.assertIn("✅", unchanged.stdout)
+
+        write(self.sql, GMV_SQL.replace("'PAID'", "'REFUNDED'"))
+        changed = run_cli(command, cwd=self.root, stdio_encoding="gbk")
+        self.assertEqual(changed.returncode, 1, changed.stderr)
+        self.assertIn("filters", changed.stdout)
+        self.assertIn("gmv_daily", changed.stdout)
 
     def test_check_filter_change_returns_one(self) -> None:
         self._init()
@@ -159,6 +197,34 @@ class CliTest(unittest.TestCase):
         result = run_cli(["check"], cwd=self.root)
         self.assertEqual(result.returncode, 2)
         self.assertIn("UNION", result.stdout + result.stderr)
+
+    def test_check_ignores_unrelated_cte_but_rejects_a_used_union(self) -> None:
+        select = "SELECT SUM(amount) AS revenue FROM "
+        write(self.sql, f"CREATE VIEW totals AS {select}orders;")
+        init = run_cli(["init", "--path", "sql", "--dialect", "postgres"], cwd=self.root)
+        self.assertEqual(init.returncode, 0, init.stderr + init.stdout)
+        cte = (
+            "CREATE VIEW totals AS WITH combined AS ("
+            "SELECT amount FROM online_orders UNION ALL SELECT amount FROM store_orders"
+            "), unused AS (SELECT amount FROM combined) "
+        )
+        command = ["check", "--format", "json"]
+
+        write(self.sql, f"{cte}{select}orders;")
+        unaffected = run_cli(command, cwd=self.root)
+        self.assertEqual(unaffected.returncode, 0, unaffected.stderr + unaffected.stdout)
+        report = json.loads(unaffected.stdout)
+        self.assertEqual(
+            [(item["metric"], item["status"]) for item in report["items"]], [("revenue", "pass")]
+        )
+        self.assertEqual(report["scan_issues"], [])
+
+        write(self.sql, f"{cte}{select}unused;")
+        dependent = run_cli([*command, "--fail-on", "never"], cwd=self.root)
+        self.assertEqual(dependent.returncode, 2, dependent.stderr + dependent.stdout)
+        report = json.loads(dependent.stdout)
+        self.assertEqual(report["items"][0]["status"], "error")
+        self.assertIn("UNION", report["scan_issues"][0]["message"])
 
     def test_check_cte_inner_filter_change_returns_one(self) -> None:
         write(

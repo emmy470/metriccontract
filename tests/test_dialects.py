@@ -4,7 +4,9 @@ import unittest
 
 from metriccontract.checker import check_contract, init_from_paths
 from metriccontract.config import load_contract, write_contract_file
+from metriccontract.errors import ScanError
 from metriccontract.extract.scanner import scan_paths
+from metriccontract.extract.sqlglot_adapter import SUPPORTED_DIALECTS
 from metriccontract.gui_model import GuiController
 
 from .helpers import remove_scratch, run_cli, scratch_dir, write
@@ -78,6 +80,70 @@ class DialectTest(unittest.TestCase):
         self.root = scratch_dir("dialects")
         self.addCleanup(remove_scratch, self.root)
 
+    def test_init_rejects_partial_scan_in_every_dialect(self) -> None:
+        valid = write(self.root / "valid.sql", "SELECT SUM(amount) AS revenue FROM orders;")
+        invalid = write(self.root / "broken.sql", "SELECT COUNT( FROM ;")
+        for dialect in SUPPORTED_DIALECTS:
+            with (
+                self.subTest(dialect=dialect),
+                self.assertRaisesRegex(ScanError, r"broken\.sql:1: SQL 解析失败"),
+            ):
+                init_from_paths(
+                    [valid, invalid], dialect=dialect, output_path=self.root / "metriccontract.yaml"
+                )
+
+    def test_common_features_and_date_grain_drift_in_every_dialect(self) -> None:
+        buckets = (
+            ("hive", "DATE_FORMAT(o.paid_at, '{unit}')", "yyyy-MM", "yyyy-MM-dd"),
+            ("doris", "DATE_TRUNC(o.paid_at, '{unit}')", "month", "day"),
+            ("presto", "DATE_TRUNC('{unit}', o.paid_at)", "month", "day"),
+            ("clickhouse", "dateTrunc('{unit}', o.paid_at)", "month", "day"),
+            ("spark", "DATE_TRUNC('{unit}', o.paid_at)", "MONTH", "DAY"),
+            ("trino", "DATE_TRUNC('{unit}', o.paid_at)", "month", "day"),
+            ("tsql", "DATETRUNC({unit}, o.paid_at)", "month", "day"),
+            ("mysql", "DATE_FORMAT(o.paid_at, '{unit}')", "%Y-%m", "%Y-%m-%d"),
+            ("postgres", "DATE_TRUNC('{unit}', o.paid_at)", "month", "day"),
+            ("oracle", "TRUNC(o.paid_at, '{unit}')", "MM", "DD"),
+        )
+        selection = (
+            "SELECT {bucket} AS month_key, SUM(o.amount) AS revenue, "
+            "COUNT(DISTINCT o.order_id) AS order_count FROM orders o "
+            "LEFT JOIN regions r ON o.region_id = r.id WHERE o.status = 'PAID' "
+            "GROUP BY {bucket} HAVING COUNT(*) > 0"
+        )
+        for dialect, template, month, day in buckets:
+            with self.subTest(dialect=dialect):
+                monthly = selection.format(bucket=template.format(unit=month))
+                daily = selection.format(bucket=template.format(unit=day))
+                source = write(self.root / dialect / "metric.sql", monthly)
+                config = source.with_suffix(".yaml")
+                contract, scan = init_from_paths([source], dialect=dialect, output_path=config)
+                self.assertEqual(scan.issues, [])
+                fingerprints = {
+                    item.fingerprint.metric: item.fingerprint for item in scan.candidates
+                }
+                self.assertEqual(set(fingerprints), {"revenue", "order_count"})
+                self.assertEqual(fingerprints["revenue"].aggregate, "sum")
+                self.assertEqual(fingerprints["order_count"].distinct_keys, ("order_id",))
+                for fingerprint in fingerprints.values():
+                    self.assertEqual(fingerprint.time_grain, "month")
+                    self.assertEqual(fingerprint.time_column, "paid_at")
+                    self.assertEqual(fingerprint.model, "orders")
+                    self.assertEqual(len(fingerprint.joins), 1)
+                    self.assertEqual(
+                        fingerprint.filters, ("having: COUNT(*) > 0", "status = 'PAID'")
+                    )
+                write_contract_file(config, contract)
+                unchanged = check_contract(config)
+                self.assertEqual([item.status for item in unchanged.items], ["pass", "pass"])
+
+                write(source, daily)
+                changed = check_contract(config)
+                self.assertEqual([item.status for item in changed.items], ["drift", "drift"])
+                for item in changed.items:
+                    assert item.diff is not None
+                    self.assertIn("time_grain", [change.field for change in item.diff.changes])
+
     def test_native_fingerprints_round_trip_and_detect_drift(self) -> None:
         for alias, dialect, sql, before, after, window, model in _DIALECT_CASES:
             with self.subTest(dialect=dialect):
@@ -113,6 +179,24 @@ class DialectTest(unittest.TestCase):
                 if dialect == "mysql":
                     controller.accept(["revenue"], "reviewed synthetic change")
                     self.assertEqual(controller.check().items[0].status, "pass")
+
+    def test_wrapped_cte_filter_drift_is_visible_to_check(self) -> None:
+        sql = (
+            "WITH eligible AS (SELECT amount FROM orders WHERE status = 'PAID') "
+            "INSERT INTO TABLE totals SELECT SUM(amount) AS revenue FROM eligible"
+        )
+        source = write(self.root / "write_metric.sql", sql)
+        config = self.root / "metriccontract.yaml"
+        contract, scan = init_from_paths([source], dialect="hive", output_path=config)
+        self.assertEqual(scan.issues, [])
+        write_contract_file(config, contract)
+        self.assertEqual(check_contract(config).items[0].status, "pass")
+
+        write(source, sql.replace("'PAID'", "'REFUNDED'"))
+        item = check_contract(config).items[0]
+        self.assertEqual(item.status, "drift")
+        assert item.diff is not None
+        self.assertEqual([change.field for change in item.diff.changes], ["filters"])
 
     def test_sql_server_go_preserves_source_lines_and_literals(self) -> None:
         source = write(

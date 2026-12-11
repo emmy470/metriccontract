@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.7.1] - 2026-12-11
+
+### Fixed
+
+- Follow metric sources through CTEs in view/table creation and insert queries.
+  Skip unrelated non-metric CTEs; reject unsupported set operations on the
+  metric's source path or at the top level of an aggregate query.
+- Recognize day and month buckets in Hive, and recognize native date truncation
+  in Doris, Presto, Spark, and Trino.
+- Refuse to create or replace a contract on scan errors in every dialect, even
+  with `init --force` or `init --dry-run`.
+- Write redirected `check` and `diff` reports as UTF-8 on Windows.
+
+The YAML schema is unchanged. Unchanged SQL can produce new drift when older
+fingerprints did not include the corrected fields. Review these differences
+against the original baseline SQL before accepting them. Unsupported set
+operations can now return exit code `2` instead of producing a partial result.
+
 ## [0.7.0] - 2026-12-10
 
 ### Added

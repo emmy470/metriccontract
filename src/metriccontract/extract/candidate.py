@@ -104,7 +104,7 @@ class _ScopeContext:
 
 
 def _scope_index(statement: exp.Expression) -> dict[int, Scope]:
-    if not isinstance(statement, exp.Select):
+    if not isinstance(statement, (exp.Select, exp.Subquery, exp.Create, exp.Insert)):
         return {}
     try:
         root = build_scope(statement)
@@ -371,6 +371,21 @@ def _iter_selects(statement: exp.Expression) -> Iterable[exp.Select]:
             yield select
 
 
+def _aggregate_projections(select: exp.Select) -> Iterable[tuple[exp.Expression, str | None, str]]:
+    for projection in select.expressions:
+        if isinstance(projection, exp.Alias):
+            expression = projection.this
+            alias = projection.alias
+        else:
+            expression = projection
+            alias = None
+        if not isinstance(expression, exp.Expression):
+            continue
+        aggregate = _aggregate_kind(expression)
+        if aggregate != "unknown":
+            yield expression, alias, aggregate
+
+
 def _query_slice(select: exp.Select, dialect: str) -> dict[str, str]:
     if dialect not in NATIVE_DIALECTS or not (
         select.args.get("limit") or select.args.get("offset")
@@ -395,11 +410,17 @@ def extract_candidates(
 ) -> list[Candidate]:
     """Extract every aggregate projection from one parsed statement."""
 
-    if isinstance(statement, exp.SetOperation) and statement.find(exp.AggFunc):
+    query = statement.expression if isinstance(statement, (exp.Create, exp.Insert)) else statement
+    while isinstance(query, exp.Subquery):
+        query = query.this
+    if isinstance(query, exp.SetOperation) and query.find(exp.AggFunc):
         raise ValueError("暂不支持 UNION/INTERSECT/EXCEPT 结果集的聚合口径判定")
     result: list[Candidate] = []
     scopes = _scope_index(statement)
     for select in _iter_selects(statement):
+        projections = list(_aggregate_projections(select))
+        if not projections:
+            continue
         scope = scopes.get(id(select))
         if scope is not None:
             context = _collect_scope_context(scope, dialect, set())
@@ -410,22 +431,7 @@ def extract_candidates(
             filters = _filters(select, dialect)
             joins = _join_names(select, dialect)
             model = _model_name(select, dialect)
-        projections = list(select.expressions)
-        for projection in projections:
-            if isinstance(projection, exp.Alias):
-                expression = projection.this
-                alias = projection.alias
-            else:
-                expression = projection
-                alias = None
-            if not isinstance(expression, exp.Expression):
-                continue
-            aggregates = list(expression.find_all(exp.AggFunc))
-            if not aggregates and not isinstance(expression, exp.AggFunc):
-                continue
-            aggregate = _aggregate_kind(expression)
-            if aggregate == "unknown":
-                continue
+        for expression, alias, aggregate in projections:
             grain, time_column, extras = _time_grain(select, filters, dialect, scope=scope)
             extras.update(_window_extras(expression, dialect))
             extras.update(_query_slice(select, dialect))

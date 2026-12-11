@@ -155,9 +155,40 @@ class ExtractTest(unittest.TestCase):
         candidates = extract("SELECT SUM(x) AS s FROM prod.sales.orders")
         self.assertEqual(candidates[0].fingerprint.model, "prod.sales.orders")
 
-    def test_ctas_inner_select_is_extracted_without_scope(self) -> None:
+    def test_ctas_inner_select_is_extracted(self) -> None:
         candidates = extract("CREATE TABLE foo AS SELECT SUM(x) AS s FROM t")
         self.assertEqual(candidates[0].fingerprint.model, "t")
+
+    def test_wrapped_queries_keep_the_select_scope(self) -> None:
+        cte = "WITH eligible AS (SELECT amount FROM orders WHERE status = 'PAID') "
+        query = "SELECT SUM(amount) AS revenue FROM eligible"
+        for dialect, sql in (
+            ("hive", "CREATE TABLE totals AS " + cte + query),
+            ("postgres", "CREATE VIEW totals AS " + cte + query),
+            ("hive", cte + "INSERT INTO TABLE totals " + query),
+            ("mysql", "INSERT INTO totals " + cte + query),
+        ):
+            with self.subTest(dialect=dialect, sql=sql):
+                expected = extract(cte + query, dialect)[0].fingerprint
+                actual = extract(sql, dialect)[0].fingerprint
+                self.assertEqual(actual.digest, expected.digest)
+                self.assertEqual(actual.model, "orders")
+                self.assertEqual(actual.filters, ("status = 'PAID'",))
+
+    def test_wrapped_set_operation_does_not_yield_partial_metrics(self) -> None:
+        union = (
+            "SELECT SUM(amount) AS revenue FROM orders "
+            "UNION ALL SELECT SUM(amount) AS revenue FROM returns"
+        )
+        for sql in (
+            union,
+            f"({union})",
+            f"CREATE VIEW totals AS {union}",
+            f"CREATE VIEW totals AS ({union})",
+            f"INSERT INTO totals ({union})",
+        ):
+            with self.subTest(sql=sql), self.assertRaisesRegex(ValueError, "UNION"):
+                extract(sql, "postgres")
 
     def test_no_aggregate_returns_nothing(self) -> None:
         self.assertEqual(extract("SELECT order_id FROM orders"), [])
@@ -229,9 +260,9 @@ class ExtractTest(unittest.TestCase):
             candidates.extend(extract_candidates(statement, source="multi.sql", line=1))
         self.assertEqual([item.fingerprint.metric for item in candidates], ["a", "b"])
 
-    def test_four_dialects_extract_same_core(self) -> None:
+    def test_six_data_warehouse_dialects_extract_same_core(self) -> None:
         sql = "SELECT SUM(amount) AS s FROM orders WHERE status = 'PAID'"
-        for dialect in ("hive", "doris", "presto", "clickhouse"):
+        for dialect in ("hive", "doris", "presto", "clickhouse", "spark", "trino"):
             with self.subTest(dialect=dialect):
                 candidates = extract(sql, dialect=dialect)
                 self.assertEqual(len(candidates), 1)

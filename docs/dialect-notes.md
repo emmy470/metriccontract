@@ -13,15 +13,15 @@ metriccontract check --config metriccontract.yaml
 
 ## 验证矩阵
 
-每种方言至少验证以下三类 SQL：
+以下用例覆盖 10 种可选方言的共同能力，不代表各数据库的完整语法或运行时兼容性：
 
 | 场景 | 样例 | 抽取结果 |
 |---|---|---|
 | 聚合 + 过滤 | `SUM(paid_amount) ... WHERE pay_status = 'PAID'` | `aggregate=sum`, `filters` 包含状态条件 |
 | 去重计数 | `COUNT(DISTINCT order_id)` | `aggregate=count_distinct`, `distinct_keys=[order_id]` |
-| 日期分组 + JOIN | `date_trunc('month', pay_date)`, `LEFT JOIN dim ...` | `time_grain=month`, `joins` 包含关联表与条件 |
+| 日期分组 + JOIN | 各方言原生日期函数、`LEFT JOIN dim ...` | `joins` 包含关联表与条件；月改日时检查定位到 `time_grain` |
 
-四种方言（Hive / Doris / Presto / ClickHouse）均在 `tests/test_extract.py::test_four_dialects_extract_same_core` 与本地手工样例中通过。
+10 种方言的合成样例在 `tests/test_dialects.py::test_common_features_and_date_grain_drift_in_every_dialect` 中验证生成契约、未变更通过和粒度漂移。Hive 使用 `DATE_FORMAT`，Doris、Presto、Spark 和 Trino 使用各自的 `DATE_TRUNC`，ClickHouse 使用 `dateTrunc`。
 
 | 新增方言 | 契约值（可用别名） | 覆盖的代表性场景 |
 |---|---|---|
@@ -30,19 +30,19 @@ metriccontract check --config metriccontract.yaml
 | PostgreSQL | `postgres`（`postgresql`） | 带引号标识符、CTE、`DATE_TRUNC`、`INTERVAL`、聚合 `FILTER` |
 | Oracle SQL / PL/SQL | `oracle`（`plsql`、`pl/sql`） | `NVL`、`TRUNC`、`ADD_MONTHS`；简单匿名块或单个存储过程中的静态查询 |
 
-四种新增方言以 `tests/test_dialects.py` 验证生成契约、基线复查和字段级漂移。识别出的日期分组表达式、行数限制及对应排序保留在 `extras` 中；旧方言的指纹格式不变。
+四种新增方言的专有语法也在 `tests/test_dialects.py` 中验证。对这些方言，识别出的日期分组表达式、查询级行数限制及对应排序保留在 `extras` 中；其他方言不因此自动记录相同字段。
 
 ## 方言差异与处理
 
 ### Hive
 
 - 日期分区常见 `dt`、`stat_date`、`pay_date`，作为字符串比较。
-- `date_format(dt, 'yyyy-MM')` 在 AST 中会转成 `TIME_TO_STR`，工具从格式串推导 `month`。
+- `date_format(dt, 'yyyy-MM')` 和 `date_format(dt, 'yyyy-MM-dd')` 分别识别为 `month` 和 `day`。
 - 双引号在 Hive 中可能被解析为字符串字面量；标识符建议用反引号。
 
 ### Doris
 
-- 支持 Hive 风格 `date_trunc`、`date_format`、`COUNT(DISTINCT)`。
+- 已验证 `DATE_TRUNC(paid_at, 'month')` 和 `COUNT(DISTINCT)`；日期函数的参数顺序应按目标数据库选用。
 - 复杂窗口/物化视图语法可能超出当前归一化范围；解析失败会在报告中定位，不会静默跳过。
 
 ### Presto / Trino
@@ -77,9 +77,10 @@ END calc_revenue;
 2. SQL Server 的 `GO` 需独占一行（可带 `--` 注释），不支持 `GO <次数>`。SQL Server、MySQL、PostgreSQL 的过程式脚本不在验证范围内。
 3. `date_format` 的格式串经过 sqlglot 转换后可能与原始写法不同；工具比较的是归一化结果，不是原文本。
 4. 当前版本不推断 SQL 注释中的业务含义；注释改动不会产生指纹变化。
-5. CTE 与 FROM 子查询会穿透过滤条件、JOIN 和基础表；包含 `UNION` 的数据源暂不自动推断，会显式报错而不是静默漏报。
+5. CTE 与 FROM 子查询会穿透过滤条件、JOIN 和基础表。`CREATE TABLE/VIEW AS` 与 `INSERT ... SELECT` 中被解析为查询的部分也做这类分析。未产生指标且不被指标依赖的查询不做口径穿透；沿指标的 `FROM` 或 `JOIN` 追踪时遇到集合运算，或聚合查询的顶层为集合运算，仍报告抽取错误。
 6. 滚动窗口只推断日、月粒度；年、周等其他 interval 单位不会被猜测为近似天数。
-7. 四种新增方言生成契约时，发现扫描错误不会创建或覆盖基线；`check` 对错误返回 `2`。
+7. 所有方言在初始化时遇到扫描错误均返回 `2`，不创建或覆盖契约；`--force` 和 `--dry-run` 也不会跳过扫描错误。`check` 对扫描错误同样返回 `2`。
+8. 指纹不完整追踪非时间分组维度、聚合列的跨表归属、子查询的去重与行数限制、命名窗口的独立定义。发布或写回基线前，这些 SQL 变更仍需人工复核。
 
 ## 复现
 
