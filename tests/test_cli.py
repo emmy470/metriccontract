@@ -171,6 +171,94 @@ class CliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("time_grain", result.stdout)
 
+    def test_group_dimensions_block_at_breaking_threshold(self) -> None:
+        sql = "SELECT SUM(amount) AS revenue FROM orders GROUP BY region_id"
+        write(self.sql, sql)
+        init = run_cli(["init", "--path", "sql"], cwd=self.root)
+        self.assertEqual(init.returncode, 0, init.stderr + init.stdout)
+        write(self.sql, sql.replace("region_id", "channel_id"))
+        checked = run_cli(["check", "--fail-on", "breaking", "--format", "json"], cwd=self.root)
+        self.assertEqual(checked.returncode, 1, checked.stderr + checked.stdout)
+        (change,) = json.loads(checked.stdout)["items"][0]["diff"]["changes"]
+        self.assertEqual(
+            (change["field"], change["severity"]), ("extras.query.group_by", "breaking")
+        )
+
+    def test_join_column_drift_is_distinct_from_unresolved_owner(self) -> None:
+        sql = "SELECT SUM(o.amount) AS revenue FROM orders o JOIN refunds r ON o.id = r.order_id"
+        write(self.sql, sql)
+        init = run_cli(["init", "--path", "sql", "--dialect", "postgres"], cwd=self.root)
+        self.assertEqual(init.returncode, 0, init.stderr + init.stdout)
+        baseline = self.root / "metriccontract.yaml"
+        original = baseline.read_bytes()
+        write(self.sql, sql.replace("SUM(o.amount)", "SUM(r.amount)"))
+        checked = run_cli(["check", "--format", "json"], cwd=self.root)
+        self.assertEqual(checked.returncode, 1, checked.stderr + checked.stdout)
+        (change,) = json.loads(checked.stdout)["items"][0]["diff"]["changes"]
+        self.assertEqual(
+            (change["field"], change["severity"]), ("extras.metric.column_sources", "warn")
+        )
+        self.assertIn("orders", change["before"])
+        self.assertIn("refunds", change["after"])
+
+        write(self.sql, sql.replace("SUM(o.amount)", "SUM(amount)"))
+        unknown = run_cli(["check", "--fail-on", "never"], cwd=self.root)
+        self.assertEqual(unknown.returncode, 2, unknown.stderr + unknown.stdout)
+        self.assertIn("无法确定列归属", unknown.stdout)
+        preview = run_cli(["accept", "--dry-run", "--format", "json"], cwd=self.root)
+        self.assertEqual(preview.returncode, 2, preview.stderr + preview.stdout)
+        self.assertFalse(preview.stdout)
+        self.assertEqual(baseline.read_bytes(), original)
+
+    def test_source_row_changes_block_at_breaking_threshold(self) -> None:
+        sql = (
+            "WITH selected_orders AS (SELECT DISTINCT order_id, amount FROM orders "
+            "ORDER BY order_id LIMIT 10) "
+            "SELECT SUM(amount) AS revenue FROM selected_orders"
+        )
+        write(self.sql, sql)
+        init = run_cli(["init", "--path", "sql", "--dialect", "postgres"], cwd=self.root)
+        self.assertEqual(init.returncode, 0, init.stderr + init.stdout)
+        write(self.sql, sql.replace("DISTINCT ", "").replace("LIMIT 10", "LIMIT 20"))
+        checked = run_cli(["check", "--fail-on", "breaking", "--format", "json"], cwd=self.root)
+        self.assertEqual(checked.returncode, 1, checked.stderr + checked.stdout)
+        changes = json.loads(checked.stdout)["items"][0]["diff"]["changes"]
+        self.assertEqual(
+            {(change["field"], change["severity"]) for change in changes},
+            {
+                ("extras.query.source_distinct", "breaking"),
+                ("extras.query.source_slice", "breaking"),
+            },
+        )
+
+    def test_named_window_drift_and_undefined_reference_have_distinct_exit_codes(self) -> None:
+        sql = (
+            "SELECT SUM(amount) OVER region_window AS running FROM orders "
+            "WINDOW region_window AS (PARTITION BY region_id)"
+        )
+        write(self.sql, sql)
+        init = run_cli(["init", "--path", "sql", "--dialect", "postgres"], cwd=self.root)
+        self.assertEqual(init.returncode, 0, init.stderr + init.stdout)
+        baseline = self.root / "metriccontract.yaml"
+        original = baseline.read_bytes()
+        write(self.sql, sql.replace("region_id", "channel_id"))
+        checked = run_cli(["check", "--format", "json"], cwd=self.root)
+        self.assertEqual(checked.returncode, 1, checked.stderr + checked.stdout)
+        changes = json.loads(checked.stdout)["items"][0]["diff"]["changes"]
+        self.assertIn(
+            ("extras.metric.window_specs", "warn"),
+            {(change["field"], change["severity"]) for change in changes},
+        )
+
+        write(self.sql, sql.replace("OVER region_window", "OVER undefined_window"))
+        unknown = run_cli(["check", "--fail-on", "never"], cwd=self.root)
+        self.assertEqual(unknown.returncode, 2, unknown.stderr + unknown.stdout)
+        self.assertIn("找不到命名窗口", unknown.stdout)
+        pending = run_cli(["accept", "--dry-run", "--format", "json"], cwd=self.root)
+        self.assertEqual(pending.returncode, 2, pending.stderr + pending.stdout)
+        self.assertEqual(pending.stdout, "")
+        self.assertEqual(baseline.read_bytes(), original)
+
     def test_check_whitespace_only_change_passes(self) -> None:
         self._init()
         write(self.sql, GMV_SQL.replace("SUM(paid_amount)", "SUM( paid_amount )"))
@@ -314,6 +402,62 @@ class CliTest(unittest.TestCase):
             (self.root / "metriccontract.yaml").read_text(encoding="utf-8"),
             before,
         )
+
+    def test_accept_dry_run_json_previews_selected_baseline_fields(self) -> None:
+        secondary = write(
+            self.root / "sql" / "orders.sql", "SELECT COUNT(*) AS orders FROM orders;"
+        )
+        self._init()
+        baseline = self.root / "metriccontract.yaml"
+        original = baseline.read_bytes()
+        write(self.sql, GMV_SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        write(secondary, "SELECT COUNT(*) AS orders FROM orders WHERE confirmed = 1;")
+        result = run_cli(
+            [
+                "accept",
+                "--dry-run",
+                "--format",
+                "json",
+                "--metric",
+                "gmv_daily",
+                "--reason",
+                "核对旧契约",
+            ],
+            cwd=self.root,
+            stdio_encoding="gbk",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        preview = json.loads(result.stdout)
+        self.assertEqual(preview["version"], 1)
+        self.assertFalse(preview["written"])
+        (item,) = preview["changes"]
+        self.assertEqual(
+            (item["action"], item["metric"], item["source"]), ("update", "gmv_daily", "sql/gmv.sql")
+        )
+        fields = {change["field"]: (change["before"], change["after"]) for change in item["fields"]}
+        self.assertEqual(
+            fields["baseline.fingerprint.expression"], ("SUM(paid_amount)", "SUM(order_amount)")
+        )
+        self.assertEqual(fields["baseline.reason"][1], "核对旧契约")
+        self.assertEqual(baseline.read_bytes(), original)
+
+    def test_accept_json_requires_dry_run_and_rejects_scan_errors(self) -> None:
+        self._init()
+        baseline = self.root / "metriccontract.yaml"
+        original = baseline.read_bytes()
+        write(self.sql, GMV_SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        args = ["accept", "--format", "json"]
+        without_preview = run_cli(args, cwd=self.root)
+        self.assertEqual(without_preview.returncode, 2, without_preview.stderr)
+        self.assertIn("--dry-run", without_preview.stderr)
+        self.assertEqual(baseline.read_bytes(), original)
+
+        write(self.root / "sql" / "broken.sql", "SELECT COUNT( FROM ;")
+        blocked = run_cli([*args, "--dry-run"], cwd=self.root)
+        self.assertEqual(blocked.returncode, 2, blocked.stderr)
+        self.assertIn("broken.sql:1", blocked.stderr)
+        self.assertFalse(blocked.stdout)
+        self.assertEqual(baseline.read_bytes(), original)
 
     def test_accept_metric_without_match_returns_two(self) -> None:
         self._init()

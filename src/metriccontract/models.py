@@ -9,6 +9,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+GROUP_BY_KEY = "query.group_by"
+COLUMN_SOURCES_KEY = "metric.column_sources"
+SOURCE_DISTINCT_KEY = "query.source_distinct"
+SOURCE_SLICE_KEY = "query.source_slice"
+WINDOW_SPECS_KEY = "metric.window_specs"
+SEMANTIC_EXTRAS = frozenset(
+    {GROUP_BY_KEY, COLUMN_SOURCES_KEY, SOURCE_DISTINCT_KEY, SOURCE_SLICE_KEY, WINDOW_SPECS_KEY}
+)
+
 
 class Severity(StrEnum):
     """Change severity, ordered from informational to blocking."""
@@ -163,6 +172,8 @@ class Candidate(BaseModel):
     source: str
     line: int = 1
     statement_index: int = 0
+    legacy_joins: tuple[str, ...] | None = None
+    legacy_window: MetricFingerprint | None = None
 
 
 class CheckItem(BaseModel):

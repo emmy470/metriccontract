@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import cast
@@ -10,7 +12,14 @@ from typing import cast
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, build_scope
 
-from ..models import Candidate, MetricFingerprint
+from ..models import (
+    COLUMN_SOURCES_KEY,
+    GROUP_BY_KEY,
+    WINDOW_SPECS_KEY,
+    Candidate,
+    MetricFingerprint,
+)
+from .bindings import ColumnBindings, source_nodes
 from .normalizer import (
     column_names,
     identifier_name,
@@ -19,10 +28,13 @@ from .normalizer import (
     infer_time_column_from_predicates,
     normalize_expression,
     normalize_fingerprint,
+    normalize_join_text,
     normalize_predicate,
     split_conjunction,
 )
 from .sqlglot_adapter import NATIVE_DIALECTS
+from .subqueries import source_row_extras
+from .windows import expression_windows, window_specs
 
 _ALIAS_SAFE_RE = re.compile(r"[^\w\u4e00-\u9fff]+", re.UNICODE)
 
@@ -40,7 +52,7 @@ def _table_name(node: exp.Expression | None, dialect: str) -> str:
             return ".".join(identifier_name(part, dialect) for part in node.parts)
         parts = [part for part in (node.catalog, node.db, node.name) if part]
         return ".".join(str(part).lower() for part in parts)
-    if isinstance(node, exp.Subquery):
+    if isinstance(node, exp.Subquery) and isinstance(node.this, exp.Select):
         return _model_name(node.this, dialect)
     return normalize_expression(node, dialect=dialect, strip_qualifiers=False).lower()
 
@@ -52,12 +64,25 @@ def _model_name(select: exp.Select, dialect: str) -> str:
     return _table_name(from_clause.this, dialect)
 
 
-def _join_names(select: exp.Select, dialect: str) -> tuple[str, ...]:
+def _join_names(
+    select: exp.Select,
+    dialect: str,
+    *,
+    scope: Scope | None = None,
+    bindings: ColumnBindings | None = None,
+) -> tuple[str, ...]:
     result: set[str] = set()
     for join in select.args.get("joins") or []:
         if not isinstance(join, exp.Join):
             continue
+        derived = bindings.join_source(join.this, scope) if scope and bindings else None
         table = _table_name(join.this, dialect)
+        if derived is not None and bindings is not None:
+            label, source_scope = derived
+            source_select = source_scope.expression
+            if isinstance(source_select, exp.Select):
+                model = _resolve_model(source_select, source_scope, dialect, bindings, set())
+                table = f"{label}({model})" if model else label
         if not table:
             continue
         kind = str(join.args.get("kind") or "").lower()
@@ -68,6 +93,8 @@ def _join_names(select: exp.Select, dialect: str) -> tuple[str, ...]:
         label = f"{prefix} {table}".strip()
         on = join.args.get("on")
         if isinstance(on, exp.Expression):
+            if scope and bindings:
+                on = bindings.join_condition(on, scope)
             result.add(
                 f"{label} ON {normalize_expression(on, dialect=dialect, strip_qualifiers=False)}"
             )
@@ -100,7 +127,9 @@ def _filters(select: exp.Select, dialect: str) -> tuple[str, ...]:
 class _ScopeContext:
     filters: frozenset[str]
     joins: frozenset[str]
+    legacy_joins: frozenset[str]
     model: str
+    source_windows: bool = False
 
 
 def _scope_index(statement: exp.Expression) -> dict[int, Scope]:
@@ -115,35 +144,24 @@ def _scope_index(statement: exp.Expression) -> dict[int, Scope]:
     return {id(scope.expression): scope for scope in root.traverse()}
 
 
-def _direct_source_scopes(select: exp.Select, scope: Scope) -> list[Scope]:
+def _direct_source_scopes(
+    select: exp.Select, scope: Scope, bindings: ColumnBindings
+) -> list[Scope]:
     result: list[Scope] = []
     seen: set[int] = set()
-    nodes: list[exp.Expression] = []
-    from_clause = select.args.get("from_")
-    if from_clause and isinstance(from_clause.this, exp.Expression):
-        nodes.append(from_clause.this)
-    for join in select.args.get("joins") or []:
-        if isinstance(join, exp.Join) and isinstance(join.this, exp.Expression):
-            nodes.append(join.this)
-    for node in nodes:
-        source = _scope_source(scope, str(node.alias_or_name))
-        if isinstance(source, Scope) and id(source) not in seen:
+    for node in source_nodes(select):
+        source = bindings.source_scope(scope, node)
+        if source is not None and id(source) not in seen:
             seen.add(id(source))
             result.append(source)
     return result
-
-
-def _scope_source(scope: Scope, alias: str) -> Scope | exp.Expression | None:
-    selected = scope.selected_sources.get(alias) or scope.selected_sources.get(alias.lower())
-    if selected is not None:
-        return selected[1]
-    return scope.sources.get(alias) or scope.sources.get(alias.lower())
 
 
 def _resolve_model(
     select: exp.Select,
     scope: Scope,
     dialect: str,
+    bindings: ColumnBindings,
     seen: set[int],
 ) -> str:
     if id(scope) in seen:
@@ -153,9 +171,9 @@ def _resolve_model(
     if not from_clause or not isinstance(from_clause.this, exp.Expression):
         return ""
     node = from_clause.this
-    source = _scope_source(scope, str(node.alias_or_name))
-    if isinstance(source, Scope) and isinstance(source.expression, exp.Select):
-        return _resolve_model(source.expression, source, dialect, seen)
+    source = bindings.source_scope(scope, node)
+    if source is not None and isinstance(source.expression, exp.Select):
+        return _resolve_model(source.expression, source, dialect, bindings, seen)
     if isinstance(node, exp.Table):
         return _table_name(node, dialect)
     if isinstance(node, exp.Subquery) and isinstance(node.this, exp.Select):
@@ -163,33 +181,46 @@ def _resolve_model(
     return ""
 
 
-def _collect_scope_context(scope: Scope, dialect: str, seen: set[int]) -> _ScopeContext:
+def _collect_scope_context(
+    scope: Scope, dialect: str, bindings: ColumnBindings, seen: set[int]
+) -> _ScopeContext:
     if id(scope) in seen:
-        return _ScopeContext(frozenset(), frozenset(), "")
+        return _ScopeContext(frozenset(), frozenset(), frozenset(), "")
     seen.add(id(scope))
     select = scope.expression
     if not isinstance(select, exp.Select):
         raise ValueError("暂不支持 UNION/非 SELECT 数据源的口径语义穿透")
     filters = set(_filters(select, dialect))
-    joins = set(_join_names(select, dialect))
-    model = _resolve_model(select, scope, dialect, set())
-    for source_scope in _direct_source_scopes(select, scope):
-        child = _collect_scope_context(source_scope, dialect, seen)
+    legacy_joins = set(_join_names(select, dialect))
+    joins = set(_join_names(select, dialect, scope=scope, bindings=bindings))
+    model = _resolve_model(select, scope, dialect, bindings, set())
+    source_windows = False
+    for source_scope in _direct_source_scopes(select, scope, bindings):
+        child = _collect_scope_context(source_scope, dialect, bindings, seen)
         filters.update(child.filters)
         joins.update(child.joins)
+        legacy_joins.update(child.legacy_joins)
+        source_windows |= child.source_windows or any(
+            next(expression_windows(projection), None) is not None
+            for projection in source_scope.expression.expressions
+        )
         if not model:
             model = child.model
-    return _ScopeContext(frozenset(filters), frozenset(joins), model)
+    return _ScopeContext(
+        frozenset(filters), frozenset(joins), frozenset(legacy_joins), model, source_windows
+    )
 
 
-def _resolve_group_alias(node: exp.Expression, scope: Scope | None) -> exp.Expression:
-    if scope is None or not isinstance(node, exp.Column) or node.table:
+def _resolve_group_alias(
+    node: exp.Expression, scope: Scope, bindings: ColumnBindings
+) -> exp.Expression:
+    if not isinstance(node, exp.Column) or node.table:
         return node
     if not isinstance(scope.expression, exp.Select):
         return node
     name = str(node.name).lower()
     matches: dict[str, exp.Expression] = {}
-    for source in _direct_source_scopes(scope.expression, scope):
+    for source in _direct_source_scopes(scope.expression, scope, bindings):
         inner = source.expression
         if not isinstance(inner, exp.Select):
             continue
@@ -202,38 +233,38 @@ def _resolve_group_alias(node: exp.Expression, scope: Scope | None) -> exp.Expre
     return node
 
 
-def _group_expressions(select: exp.Select, dialect: str) -> list[exp.Expression]:
+def _group_expressions(
+    select: exp.Select, dialect: str, bindings: ColumnBindings
+) -> Iterable[tuple[exp.Expression, str | None]]:
     group = select.args.get("group")
     if not group:
-        return []
-    result: list[exp.Expression] = []
-    aliases = (
-        {
-            identifier_name(projection.args["alias"], dialect): projection.this
-            for projection in select.expressions
-            if isinstance(projection, exp.Alias)
-        }
-        if dialect in {"mysql", "postgres"}
-        else {}
-    )
+        return
+    aliases: dict[str, list[exp.Expression]] = defaultdict(list)
+    if dialect in {"mysql", "postgres"}:
+        for projection in select.expressions:
+            if isinstance(projection, exp.Alias):
+                aliases[bindings.identifier_key(projection.args["alias"])].append(projection.this)
     for node in group.expressions:
         if isinstance(node, exp.Literal) and node.is_number:
             try:
                 index = int(str(node.this)) - 1
             except ValueError:
-                result.append(node)
+                yield node, None
                 continue
             if 0 <= index < len(select.expressions):
                 projection = select.expressions[index]
-                result.append(projection.this if isinstance(projection, exp.Alias) else projection)
+                yield projection.this if isinstance(projection, exp.Alias) else projection, None
                 continue
         if isinstance(node, exp.Alias):
-            result.append(node.this)
+            yield node.this, None
         elif isinstance(node, exp.Column) and not node.table:
-            result.append(aliases.get(identifier_name(node.this, dialect), node))
+            name = bindings.identifier_key(node.this)
+            matches = aliases.get(name, [])
+            if len(matches) > 1:
+                raise ValueError(f"无法确定 GROUP BY 维度: 输出别名 {name} 不唯一")
+            yield (matches[0], name) if matches else (node, None)
         else:
-            result.append(node)
-    return result
+            yield node, None
 
 
 def _time_grain(
@@ -241,20 +272,26 @@ def _time_grain(
     filters: tuple[str, ...],
     dialect: str,
     *,
-    scope: Scope | None = None,
+    scope: Scope,
+    bindings: ColumnBindings,
 ) -> tuple[str, str | None, dict[str, str]]:
     extras: dict[str, str] = {}
     grain = "none"
     time_column: str | None = None
-    for node in _group_expressions(select, dialect):
-        node = _resolve_group_alias(node, scope)
+    buckets: list[tuple[str, str, str | None]] = []
+    for node, _ in _group_expressions(select, dialect, bindings):
+        node = _resolve_group_alias(node, scope, bindings)
         candidate_grain, candidate_column = infer_grain_from_expression(node, dialect=dialect)
         if candidate_grain:
-            grain = candidate_grain
-            time_column = candidate_column
-            if dialect in NATIVE_DIALECTS:
-                extras["time_bucket"] = normalize_expression(node, dialect=dialect)
-            break
+            buckets.append(
+                (normalize_expression(node, dialect=dialect), candidate_grain, candidate_column)
+            )
+    if buckets:
+        bucket, grain, time_column = min(
+            buckets, key=lambda item: (item[0], item[1], item[2] or "")
+        )
+        if dialect in NATIVE_DIALECTS:
+            extras["time_bucket"] = bucket
 
     rolling = infer_rolling_window(filters, dialect=dialect)
     if rolling:
@@ -265,6 +302,24 @@ def _time_grain(
     if time_column is None:
         time_column = infer_time_column_from_predicates(filters, dialect=dialect)
     return grain, time_column, extras
+
+
+def _ordinary_group_by(
+    select: exp.Select, dialect: str, scope: Scope, bindings: ColumnBindings
+) -> str:
+    group = select.args.get("group")
+    if not isinstance(group, exp.Group):
+        return "[]"
+    if any(
+        name != "expressions" and value is not None for name, value in group.args.items()
+    ) or group.find(exp.GroupingSets, exp.Rollup, exp.Cube):
+        raise ValueError("暂不支持复杂 GROUP BY 的维度判定（ALL、ROLLUP、CUBE 或 GROUPING SETS）")
+    keys = set()
+    for node, alias in _group_expressions(select, dialect, bindings):
+        bound = bindings.bind_expression(node, scope)
+        key = normalize_expression(bound, dialect=dialect, strip_qualifiers=False)
+        keys.add(f"{alias} => {key}" if alias is not None else key)
+    return json.dumps(sorted(keys), ensure_ascii=False, separators=(",", ":"))
 
 
 def _distinct_keys(node: exp.Expression, dialect: str) -> tuple[str, ...]:
@@ -360,6 +415,12 @@ def _window_extras(expression: exp.Expression, dialect: str) -> dict[str, str]:
     return result
 
 
+def _qualified_measure(expression: exp.Expression, dialect: str) -> str:
+    if expression.find(exp.Column):
+        return normalize_expression(expression, dialect=dialect, strip_qualifiers=False)
+    return ""
+
+
 def _iter_selects(statement: exp.Expression) -> Iterable[exp.Select]:
     seen: set[int] = set()
     if isinstance(statement, exp.Select):
@@ -417,29 +478,46 @@ def extract_candidates(
         raise ValueError("暂不支持 UNION/INTERSECT/EXCEPT 结果集的聚合口径判定")
     result: list[Candidate] = []
     scopes = _scope_index(statement)
+    bindings = ColumnBindings(dialect)
     for select in _iter_selects(statement):
         projections = list(_aggregate_projections(select))
         if not projections:
             continue
         scope = scopes.get(id(select))
-        if scope is not None:
-            context = _collect_scope_context(scope, dialect, set())
-            filters = tuple(sorted(context.filters))
-            joins = tuple(sorted(context.joins))
-            model = context.model or _model_name(select, dialect)
-        else:
-            filters = _filters(select, dialect)
-            joins = _join_names(select, dialect)
-            model = _model_name(select, dialect)
+        if scope is None:
+            raise ValueError("无法确定指标查询的 SQL 作用域")
+        context = _collect_scope_context(scope, dialect, bindings, set())
+        filters = tuple(sorted(context.filters))
+        joins = tuple(sorted(context.joins))
+        legacy_joins = tuple(
+            sorted({normalize_join_text(item, dialect=dialect) for item in context.legacy_joins})
+        )
+        model = context.model or _model_name(select, dialect)
+        has_multiple_sources = bindings.uses_multiple_sources(scope)
+        group_by = _ordinary_group_by(select, dialect, scope, bindings)
+        grain, time_column, query_extras = _time_grain(
+            select, filters, dialect, scope=scope, bindings=bindings
+        )
+        query_extras.update(_query_slice(select, dialect))
+        query_extras.update(source_row_extras(scope, bindings, dialect))
         for expression, alias, aggregate in projections:
-            grain, time_column, extras = _time_grain(select, filters, dialect, scope=scope)
-            extras.update(_window_extras(expression, dialect))
-            extras.update(_query_slice(select, dialect))
+            extras = {**query_extras, GROUP_BY_KEY: group_by, COLUMN_SOURCES_KEY: ""}
+            resolved = bindings.resolve_windows(expression, scope)
+            qualify = (
+                has_multiple_sources
+                or context.source_windows
+                or next(expression_windows(resolved), None) is not None
+            )
+            bound = bindings.bind_expression(resolved, scope) if qualify else resolved
+            if has_multiple_sources:
+                extras[COLUMN_SOURCES_KEY] = _qualified_measure(bound, dialect)
+            extras[WINDOW_SPECS_KEY] = window_specs(bound, dialect)
+            extras.update(_window_extras(resolved, dialect))
             fingerprint = MetricFingerprint(
                 metric=_derive_name(expression, aggregate, alias),
                 model=model,
                 aggregate=aggregate,
-                expression=normalize_expression(expression, dialect=dialect, strip_qualifiers=True),
+                expression=normalize_expression(resolved, dialect=dialect, strip_qualifiers=True),
                 filters=filters,
                 time_grain=grain,
                 time_column=time_column,
@@ -450,12 +528,34 @@ def extract_candidates(
                 extras=extras,
             )
             fingerprint = normalize_fingerprint(fingerprint, dialect=dialect)
+            legacy_window = None
+            if resolved is not expression or (has_multiple_sources and context.source_windows):
+                legacy_extras = {
+                    key: value for key, value in extras.items() if not key.startswith("window.")
+                }
+                legacy_extras.update(_window_extras(expression, dialect))
+                if has_multiple_sources:
+                    legacy_bound = bindings.bind_expression(
+                        expression, scope, resolve_windows=False
+                    )
+                    legacy_extras[COLUMN_SOURCES_KEY] = _qualified_measure(legacy_bound, dialect)
+                legacy_window = normalize_fingerprint(
+                    fingerprint.model_copy(
+                        update={
+                            "expression": normalize_expression(expression, dialect=dialect),
+                            "extras": legacy_extras,
+                        }
+                    ),
+                    dialect=dialect,
+                )
             result.append(
                 Candidate(
                     fingerprint=fingerprint,
                     source=source,
                     line=line,
                     statement_index=statement_index,
+                    legacy_joins=legacy_joins if fingerprint.joins != legacy_joins else None,
+                    legacy_window=legacy_window,
                 )
             )
     return result

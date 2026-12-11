@@ -16,7 +16,7 @@ from typing import cast
 import sqlglot
 from sqlglot import exp
 
-from ..models import MetricFingerprint
+from ..models import SEMANTIC_EXTRAS, MetricFingerprint
 from .sqlglot_adapter import NATIVE_DIALECTS
 
 _DATE_NAME_RE = re.compile(
@@ -645,7 +645,7 @@ def normalize_fingerprint(
     )
     extras = {
         str(key).strip(): str(value).strip()
-        if dialect in NATIVE_DIALECTS
+        if dialect in NATIVE_DIALECTS or str(key).strip() in SEMANTIC_EXTRAS
         else _collapse_ws(str(value))
         for key, value in fingerprint.extras.items()
         if str(key).strip()

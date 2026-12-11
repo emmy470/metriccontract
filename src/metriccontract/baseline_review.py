@@ -7,7 +7,7 @@ import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -22,6 +22,7 @@ from .checker import (
     discover_contract_sql,
 )
 from .config import BaselineConfig, ContractConfig, load_contract_document, write_contract_text
+from .diff.engine import iter_document_changes
 from .errors import ConfigError, StaleCheckError
 from .models import Candidate, CheckItem, CheckReport
 
@@ -35,17 +36,6 @@ def item_can_accept(item: CheckItem) -> bool:
             or (item.status == "new" and item.message == "契约中未登记 baseline")
         )
     )
-
-
-def _field_values(before: Any, after: Any, prefix: str) -> Iterator[tuple[str, Any, Any]]:
-    if before == after:
-        return
-    if (isinstance(before, dict) or before is None) and isinstance(after, dict) and after:
-        previous = before or {}
-        for key in dict.fromkeys((*previous, *after)):
-            yield from _field_values(previous.get(key), after.get(key), f"{prefix}.{key}")
-    else:
-        yield prefix, before, after
 
 
 def _write_backup(target: Path, original: bytes) -> Path:
@@ -148,7 +138,7 @@ class BaselineReview:
             (added if metric.baseline is None else updated).append(name)
             lines = [f"{name}  ·  {candidate.source}:{candidate.line}"]
             for key in ("baseline", "sql_alias"):
-                for field, old_value, new_value in _field_values(
+                for field, old_value, new_value in iter_document_changes(
                     before.get(key), after.get(key), key
                 ):
                     lines.append(

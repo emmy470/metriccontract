@@ -15,6 +15,7 @@ from metriccontract.checker import (
 from metriccontract.config import ContractConfig, load_contract, write_contract_file
 from metriccontract.errors import ChangeError, ScanError
 from metriccontract.extract.scanner import scan_paths
+from metriccontract.models import SEMANTIC_EXTRAS
 
 from .helpers import (
     clean_git_environment,
@@ -60,6 +61,12 @@ metrics:
         filters: ["pay_status = 'PAID'"]
         time_grain: day
         time_column: pay_date
+        extras:
+          metric.column_sources: ''
+          metric.window_specs: '[]'
+          query.group_by: '["`demo_orders`.pay_date"]'
+          query.source_distinct: '{{}}'
+          query.source_slice: '{{}}'
 """
 
     def test_check_contract_passes(self) -> None:
@@ -67,6 +74,101 @@ metrics:
         report = check_contract(path)
         self.assertEqual(report.counts()["pass"], 1)
         self.assertEqual(report.scanned_files, 1)
+
+    def test_legacy_join_and_unrecorded_group_require_read_only_review(self) -> None:
+        write(
+            self.sql,
+            "SELECT SUM(o.amount) AS gmv_daily FROM orders o JOIN refunds r ON o.id = r.order_id",
+        )
+        legacy = """version: 1
+defaults:
+  dialect: postgres
+sql_paths: [sql/gmv.sql]
+metrics:
+  - name: gmv_daily
+    source: sql/gmv.sql
+    baseline:
+      fingerprint:
+        model: orders
+        aggregate: sum
+        expression: SUM(amount)
+        joins: [join refunds ON o.id = r.order_id]
+"""
+        path = write(self.root / "metriccontract.yaml", legacy)
+        original = path.read_bytes()
+        (item,) = check_contract(path).items
+        self.assertEqual(item.status, "drift")
+        assert item.diff is not None
+        changes = {change.field: change for change in item.diff.changes}
+        self.assertEqual(set(changes), {f"extras.{key}" for key in SEMANTIC_EXTRAS})
+        self.assertFalse(item.diff.has_breaking)
+        for change in changes.values():
+            self.assertEqual(change.severity, "warn")
+            self.assertIsNone(change.before)
+            self.assertIn("旧基线未记录", change.message)
+        self.assertEqual(changes["extras.query.group_by"].after, "[]")
+        preview = accept_baselines(path, dry_run=True, reason="复核原始 SQL")
+        self.assertFalse(preview.written)
+        (pending,) = preview.preview
+        self.assertIn(
+            {"field": "baseline.fingerprint.extras.query.group_by", "before": None, "after": "[]"},
+            pending.fields,
+        )
+        self.assertEqual(path.read_bytes(), original)
+
+        copy = write(self.root / "reviewed.yaml", legacy)
+        self.assertTrue(accept_baselines(copy, reason="复核原始 SQL").written)
+        self.assertEqual(check_contract(copy).counts()["pass"], 1)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_legacy_named_window_before_definition_tracking_is_not_confirmed_drift(self) -> None:
+        write(
+            self.sql,
+            "SELECT SUM(amount) OVER region_window AS gmv_daily FROM orders "
+            "WINDOW region_window AS (PARTITION BY region_id)",
+        )
+        legacy = """version: 1
+defaults:
+  dialect: postgres
+sql_paths: [sql/gmv.sql]
+metrics:
+  - name: gmv_daily
+    source: sql/gmv.sql
+    baseline:
+      fingerprint:
+        model: orders
+        aggregate: sum
+        expression: SUM(amount) OVER region_window
+        extras:
+          window.1.frame: DEFAULT
+          metric.column_sources: ''
+          query.group_by: '[]'
+"""
+        path = write(self.root / "metriccontract.yaml", legacy)
+        original = path.read_bytes()
+        (item,) = check_contract(path).items
+        assert item.diff is not None
+        self.assertEqual(
+            {(change.field, change.severity, change.before) for change in item.diff.changes},
+            {
+                ("extras.metric.window_specs", "warn", None),
+                ("extras.query.source_distinct", "warn", None),
+                ("extras.query.source_slice", "warn", None),
+            },
+        )
+        preview = accept_baselines(path, dry_run=True, reason="复核原始 SQL")
+        self.assertFalse(preview.written)
+        (pending,) = preview.preview
+        expanded = next(
+            change["after"]
+            for change in pending.fields
+            if change["field"] == "baseline.fingerprint.expression"
+        )
+        self.assertIn("PARTITION BY region_id", str(expanded))
+        copy = write(self.root / "reviewed.yaml", legacy)
+        self.assertTrue(accept_baselines(copy, reason="复核原始 SQL").written)
+        self.assertEqual(check_contract(copy).counts()["pass"], 1)
+        self.assertEqual(path.read_bytes(), original)
 
     def test_missing_sql_becomes_scan_issue_and_missing_metric(self) -> None:
         path = write(
@@ -348,6 +450,14 @@ metrics:
     source: sql/gmv.sql
 """
         path = write(self.root / "metriccontract.yaml", text)
+        original = path.read_bytes()
+        preview = accept_baselines(path, reason="首次登记", dry_run=True)
+        (item,) = preview.preview
+        self.assertEqual((item.metric, item.action), ("gmv_daily", "add"))
+        self.assertIn(
+            {"field": "baseline.reason", "before": None, "after": "首次登记"}, item.fields
+        )
+        self.assertEqual(path.read_bytes(), original)
         result = accept_baselines(path, reason="首次登记")
         self.assertEqual(result.added, ["gmv_daily"])
         self.assertTrue(result.written)

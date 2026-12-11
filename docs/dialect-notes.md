@@ -20,8 +20,16 @@ metriccontract check --config metriccontract.yaml
 | 聚合 + 过滤 | `SUM(paid_amount) ... WHERE pay_status = 'PAID'` | `aggregate=sum`, `filters` 包含状态条件 |
 | 去重计数 | `COUNT(DISTINCT order_id)` | `aggregate=count_distinct`, `distinct_keys=[order_id]` |
 | 日期分组 + JOIN | 各方言原生日期函数、`LEFT JOIN dim ...` | `joins` 包含关联表与条件；月改日时检查定位到 `time_grain` |
+| 普通维度分组 | `GROUP BY o.region_id` 改为 `GROUP BY o.channel_id` | `extras.query.group_by` 报告 `breaking` |
+| 关联表同名列 | `SUM(o.amount)` 改为 `SUM(r.amount)` | `extras.metric.column_sources` 报告 `warn`；仅改表别名不报告漂移 |
+| 下层去重与截行 | 取消 CTE 的 `SELECT DISTINCT`；子查询的 `ORDER BY id LIMIT 10` 改成 `LIMIT 20` | `extras.query.source_distinct` / `extras.query.source_slice` 报告 `breaking` |
+| 命名窗口 | `WINDOW w AS (PARTITION BY region_id)` 改成按 `channel_id` 分区 | `extras.metric.window_specs` 默认报告 `warn`；等价改名、展开为内联不漂移 |
 
 10 种方言的合成样例在 `tests/test_dialects.py::test_common_features_and_date_grain_drift_in_every_dialect` 中验证生成契约、未变更通过和粒度漂移。Hive 使用 `DATE_FORMAT`，Doris、Presto、Spark 和 Trino 使用各自的 `DATE_TRUNC`，ClickHouse 使用 `dateTrunc`。
+
+普通分组与跨表列归属的合成回归见 `tests/test_accuracy.py`，包含 Hive、SQL Server、MySQL、PostgreSQL 和 Oracle 的代表性语句，以及自连接、普通 CTE 和派生表。跨表聚合或分组键请显式使用表限定符；没有表结构时，不猜测未限定列归属。推荐使用显式分组表达式，避免依赖数据库版本、会话设置或输出别名的解析优先级。
+
+同一组回归还验证了下层 `LIMIT` / `OFFSET`、SQL Server `TOP`、Oracle `FETCH`、选行排序（含 `NULLS FIRST/LAST`），以及 PostgreSQL、MySQL、Spark 的命名窗口样例。`PERCENT`、`WITH TIES` 等可解析的截行选项也保留。不带排序的截行只比对数量等规则，不推断实际选中哪些行。
 
 | 新增方言 | 契约值（可用别名） | 覆盖的代表性场景 |
 |---|---|---|
@@ -80,7 +88,9 @@ END calc_revenue;
 5. CTE 与 FROM 子查询会穿透过滤条件、JOIN 和基础表。`CREATE TABLE/VIEW AS` 与 `INSERT ... SELECT` 中被解析为查询的部分也做这类分析。未产生指标且不被指标依赖的查询不做口径穿透；沿指标的 `FROM` 或 `JOIN` 追踪时遇到集合运算，或聚合查询的顶层为集合运算，仍报告抽取错误。
 6. 滚动窗口只推断日、月粒度；年、周等其他 interval 单位不会被猜测为近似天数。
 7. 所有方言在初始化时遇到扫描错误均返回 `2`，不创建或覆盖契约；`--force` 和 `--dry-run` 也不会跳过扫描错误。`check` 对扫描错误同样返回 `2`。
-8. 指纹不完整追踪非时间分组维度、聚合列的跨表归属、子查询的去重与行数限制、命名窗口的独立定义。发布或写回基线前，这些 SQL 变更仍需人工复核。
+8. 普通维度只以定义指标的 `SELECT` 为边界；不判定 `GROUP BY ALL`、`ROLLUP`、`CUBE`、`GROUPING SETS` 等复杂分组。遇到不支持的分组或无法确定的指标列、分组列归属时返回 `2`。普通 CTE 和派生表仅追踪能唯一定位的投影，不猜测表结构、派生列位置别名、递归或子查询表达式中的列来源。
+9. 下层去重与截行追踪指标使用的 `FROM` / `JOIN` 来源链。暂不推断 `DISTINCT ON`、派生通配投影的去重键、`LIMIT BY` 或查询括号外再截行；下层排序序号无法展开或命名窗口引用缺失、循环、属性冲突时返回 `2`。建议改用显式投影、排序表达式或内联窗口。
+10. 命名窗口追踪参与指标的窗口、可绑定的下层投影及下层去重和选行表达式，不从外层借用定义。未引用的 `WINDOW` 声明不影响指纹。子查询的完整分组上下文、`QUALIFY`、普通过滤的跨表血缘等仍不保证传播；这不是通用列血缘检查器。
 
 ## 复现
 

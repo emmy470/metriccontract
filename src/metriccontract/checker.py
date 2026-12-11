@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from collections import Counter, defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Literal
@@ -17,10 +17,11 @@ from .config import (
     DefaultsConfig,
     MetricConfig,
     load_contract,
+    load_contract_document,
     resolve_path,
     write_contract_file,
 )
-from .diff.engine import compare_fingerprints
+from .diff.engine import compare_fingerprints, iter_document_changes
 from .errors import ConfigError, ScanError
 from .extract.normalizer import normalize_fingerprint
 from .extract.scanner import (
@@ -32,6 +33,9 @@ from .extract.scanner import (
 )
 from .extract.sqlglot_adapter import validate_dialect
 from .models import (
+    COLUMN_SOURCES_KEY,
+    SEMANTIC_EXTRAS,
+    WINDOW_SPECS_KEY,
     Candidate,
     CheckItem,
     CheckReport,
@@ -47,6 +51,15 @@ PathOverride = PathValue | Iterable[PathValue]
 _INIT_BASELINE_REASON = "init 自动生成，需人工确认"
 
 
+@dataclass(frozen=True)
+class AcceptPreviewItem:
+    metric: str
+    source: str
+    line: int
+    action: Literal["update", "add"]
+    fields: list[dict[str, object]]
+
+
 @dataclass
 class AcceptResult:
     config_path: str
@@ -57,6 +70,7 @@ class AcceptResult:
     excluded: list[str]
     written: bool
     backup_path: Path | None = None
+    preview: list[AcceptPreviewItem] = field(default_factory=list)
 
 
 def _normalized_baseline(
@@ -79,6 +93,23 @@ def _contract_baselines(contract: ContractConfig) -> dict[str, MetricFingerprint
         for metric in contract.metrics
         if metric.baseline is not None
     }
+
+
+def _comparison_fingerprint(candidate: Candidate, baseline: MetricFingerprint) -> MetricFingerprint:
+    fingerprint = candidate.fingerprint
+    if candidate.legacy_window is not None and WINDOW_SPECS_KEY not in baseline.extras:
+        fingerprint = candidate.legacy_window
+    if candidate.legacy_joins is not None and COLUMN_SOURCES_KEY not in baseline.extras:
+        return fingerprint.model_copy(update={"joins": candidate.legacy_joins})
+    return fingerprint
+
+
+def _legacy_matching_digest(
+    candidate: Candidate, baseline: MetricFingerprint, missing: frozenset[str]
+) -> str:
+    fingerprint = _comparison_fingerprint(candidate, baseline)
+    extras = {key: value for key, value in fingerprint.extras.items() if key not in missing}
+    return fingerprint.model_copy(update={"metric": "", "extras": extras}).digest
 
 
 def _missing_diff(name: str, baseline: MetricFingerprint) -> MetricDiff:
@@ -301,6 +332,19 @@ def _match_candidates(
             if name in baseline_digests
         }
         _pair_uncontested(exact, available, matches, exact=True)
+        legacy: dict[str, list[Candidate]] = {}
+        for name, options in pool.items():
+            if name in matches or name not in baseline_digests:
+                continue
+            missing = SEMANTIC_EXTRAS.difference(baselines[name].extras)
+            if missing:
+                legacy[name] = [
+                    candidate
+                    for candidate in options
+                    if _legacy_matching_digest(candidate, baselines[name], missing)
+                    == baseline_digests[name]
+                ]
+        _pair_uncontested(legacy, available, matches)
         by_model = {
             name: [
                 candidate
@@ -584,8 +628,13 @@ def check_loaded_contract(
                 )
             )
             continue
-        head = candidate.fingerprint.model_copy(update={"metric": metric.name})
+        comparable = _comparison_fingerprint(candidate, baseline)
+        head = comparable.model_copy(update={"metric": metric.name})
         diff = compare_fingerprints(baseline, head, rules=metric.severity)
+        if comparable is not candidate.fingerprint:
+            diff.head_digest = candidate.fingerprint.model_copy(
+                update={"metric": metric.name}
+            ).digest
         report.items.append(
             CheckItem(
                 metric=metric.name,
@@ -630,7 +679,7 @@ def accept_baselines(
     """Write current candidate fingerprints back to the contract baseline."""
 
     config_file = Path(config_path)
-    contract = load_contract(config_file)
+    contract, document, _ = load_contract_document(config_file)
     base_dir = config_file.parent.resolve()
     patterns = tuple(pattern.strip() for pattern in metric_patterns if pattern.strip())
     if patterns and not any(matches_any(metric.name, patterns) for metric in contract.metrics):
@@ -661,7 +710,8 @@ def accept_baselines(
     skipped_missing: list[str] = []
     excluded: list[str] = []
     skipped_out_of_scope = 0
-    for metric in contract.metrics:
+    preview: list[AcceptPreviewItem] = []
+    for index, metric in enumerate(contract.metrics):
         if patterns and not matches_any(metric.name, patterns):
             continue
         if _metric_is_excluded(metric, contract=contract, base_dir=base_dir):
@@ -702,6 +752,25 @@ def accept_baselines(
             added.append(metric.name)
         else:
             updated.append(metric.name)
+        if dry_run:
+            before = document["metrics"][index]
+            after = (
+                ("baseline", metric.baseline.model_dump(mode="json", exclude_none=True)),
+                ("sql_alias", metric.sql_alias),
+            )
+            preview.append(
+                AcceptPreviewItem(
+                    metric=metric.name,
+                    source=candidate.source,
+                    line=candidate.line,
+                    action="add" if previous is None else "update",
+                    fields=[
+                        {"field": path, "before": old, "after": new}
+                        for key, value in after
+                        for path, old, new in iter_document_changes(before.get(key), value, key)
+                    ],
+                )
+            )
 
     written = bool(updated or added) and not dry_run
     if written:
@@ -714,6 +783,7 @@ def accept_baselines(
         skipped_out_of_scope=skipped_out_of_scope,
         excluded=sorted(set(excluded)),
         written=written,
+        preview=preview,
     )
 
 

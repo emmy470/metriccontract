@@ -327,7 +327,12 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(fingerprint.time_grain, "month")
         self.assertIn("paid_amount > 0", fingerprint.filters)
         self.assertIn("pay_status = 'PAID'", fingerprint.filters)
-        self.assertEqual(fingerprint.joins, ("left join regions ON b.region_id = r.region_id",))
+        self.assertEqual(
+            fingerprint.joins, ("left join regions ON `@source1`.region_id = `regions`.region_id",)
+        )
+        self.assertEqual(
+            candidates[0].legacy_joins, ("left join regions ON b.region_id = r.region_id",)
+        )
 
     def test_join_between_two_ctes_propagates_both_filters(self) -> None:
         candidates = extract(
@@ -338,7 +343,8 @@ class ExtractTest(unittest.TestCase):
         fingerprint = candidates[0].fingerprint
         self.assertEqual(fingerprint.model, "t1")
         self.assertEqual(fingerprint.filters, ("a = 1", "b = 2"))
-        self.assertEqual(fingerprint.joins, ("join b ON a.id = b.id",))
+        self.assertEqual(fingerprint.joins, ("join @source2(t2) ON `@source1`.id = `@source2`.id",))
+        self.assertEqual(candidates[0].legacy_joins, ("join b ON a.id = b.id",))
 
     def test_subquery_filters_are_propagated(self) -> None:
         candidates = extract(

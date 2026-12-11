@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.8.0] - 2026-12-11
+
+- Preview pending baseline updates by field with `accept --dry-run --format json`.
+  The preview includes SQL source locations and never writes the contract.
+- Detect additions, removals and changes to ordinary `GROUP BY` keys as breaking drift.
+- Detect changes to the source table of identically named measure columns, including
+  self-join roles and resolvable CTE and derived-table projections. Renaming a table alias
+  without changing its binding no longer causes drift in new baselines.
+- Keep v1 contracts readable without rewriting them. Missing grouping or column-source
+  fingerprints are reported as unknown (`warn`); unresolved column bindings or unsupported
+  grouping forms fail closed with exit code `2`.
+- Detect downstream impact from changes to `SELECT DISTINCT`, row limits, offsets, and row
+  selection order in CTEs and derived tables, including supported `TOP` and `FETCH` forms.
+- Resolve named window definitions within their SELECT scopes. Detect changes in the effective
+  partition, order, or frame; equivalent aliases and inline windows compare cleanly. Undefined,
+  cyclic, or conflicting references fail closed. Older fingerprints require read-only review
+  before the newly captured window or source-row semantics can be verified.
+
 ## [0.7.1] - 2026-12-11
 
 ### Fixed

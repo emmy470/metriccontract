@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
+from dataclasses import asdict
 from io import TextIOWrapper
 from pathlib import Path
 from typing import Literal
@@ -88,6 +90,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="写入 baseline.reason 的变更原因",
     )
     accept_parser.add_argument("--dry-run", action="store_true", help="只显示，不写文件")
+    accept_parser.add_argument(
+        "--format", choices=("text", "json"), default="text", help="JSON 字段预览仅用于 --dry-run"
+    )
     _add_changed_options(accept_parser)
 
     gui_parser = subparsers.add_parser("gui", help="启动单窗口可视化检查与基线确认")
@@ -311,6 +316,9 @@ def _cmd_report(args: argparse.Namespace) -> int:
 
 
 def _cmd_accept(args: argparse.Namespace) -> int:
+    if args.format == "json" and not args.dry_run:
+        print("错误: accept --format json 需要与 --dry-run 一起使用", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
     if args.base_ref and not args.changed:
         print("错误: --base-ref 需要与 --changed 一起使用", file=sys.stderr)
         return EXIT_CONFIG_ERROR
@@ -327,6 +335,19 @@ def _cmd_accept(args: argparse.Namespace) -> int:
     except (MetricContractError, ValueError) as exc:
         print(f"错误: {exc}", file=sys.stderr)
         return EXIT_CONFIG_ERROR
+
+    if args.format == "json":
+        payload = {
+            "version": 1,
+            "config_path": result.config_path,
+            "written": result.written,
+            "changes": [asdict(item) for item in result.preview],
+            "skipped_missing": result.skipped_missing,
+            "skipped_out_of_scope": result.skipped_out_of_scope,
+            "excluded": result.excluded,
+        }
+        _print_report(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+        return EXIT_OK
 
     changed = result.updated + result.added
     if changed:

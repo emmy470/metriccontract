@@ -24,10 +24,15 @@ metrics:
       distinct_keys:
       - order_id
       joins:
-      - left join demo_regions ON o.region_id = r.region_id
+      - left join demo_regions ON `demo_orders`.region_id = `demo_regions`.region_id
       currency: CNY
       timezone: Asia/Shanghai
-      extras: {}
+      extras:
+        metric.column_sources: SUM(`demo_orders`.paid_amount) / COUNT(DISTINCT `demo_orders`.order_id)
+        metric.window_specs: '[]'
+        query.group_by: '["`demo_orders`.pay_date"]'
+        query.source_distinct: '{}'
+        query.source_slice: '{}'
     recorded_at: '2026-12-06'
     reason: init 自动生成，需人工确认
   severity:
@@ -61,7 +66,12 @@ metrics:
       joins: []
       currency: CNY
       timezone: Asia/Shanghai
-      extras: {}
+      extras:
+        metric.column_sources: ''
+        metric.window_specs: '[]'
+        query.group_by: '["`demo_orders`.pay_date"]'
+        query.source_distinct: '{}'
+        query.source_slice: '{}'
     recorded_at: '2026-12-06'
     reason: init 自动生成，需人工确认
   severity:
@@ -96,7 +106,12 @@ metrics:
       joins: []
       currency: CNY
       timezone: Asia/Shanghai
-      extras: {}
+      extras:
+        metric.column_sources: ''
+        metric.window_specs: '[]'
+        query.group_by: '["`demo_orders`.pay_date"]'
+        query.source_distinct: '{}'
+        query.source_slice: '{}'
     recorded_at: '2026-12-06'
     reason: init 自动生成，需人工确认
   severity:
@@ -130,7 +145,12 @@ metrics:
       joins: []
       currency: CNY
       timezone: Asia/Shanghai
-      extras: {}
+      extras:
+        metric.column_sources: ''
+        metric.window_specs: '[]'
+        query.group_by: '["`demo_orders`.pay_date"]'
+        query.source_distinct: '{}'
+        query.source_slice: '{}'
     recorded_at: '2026-12-06'
     reason: init 自动生成，需人工确认
   severity:

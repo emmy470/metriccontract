@@ -2,10 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any
 
-from ..models import FieldChange, MetricDiff, MetricFingerprint, Severity, SeverityRules
+from ..models import (
+    COLUMN_SOURCES_KEY,
+    GROUP_BY_KEY,
+    SEMANTIC_EXTRAS,
+    SOURCE_DISTINCT_KEY,
+    SOURCE_SLICE_KEY,
+    WINDOW_SPECS_KEY,
+    FieldChange,
+    MetricDiff,
+    MetricFingerprint,
+    Severity,
+    SeverityRules,
+)
 
 _SEQUENCE_FIELDS = ("filters", "distinct_keys", "joins")
 _SCALAR_FIELDS = (
@@ -18,6 +30,17 @@ _SCALAR_FIELDS = (
     "currency",
     "timezone",
 )
+
+
+def iter_document_changes(before: Any, after: Any, prefix: str) -> Iterator[tuple[str, Any, Any]]:
+    if before == after:
+        return
+    if (isinstance(before, dict) or before is None) and isinstance(after, dict) and after:
+        previous = before or {}
+        for key in dict.fromkeys((*previous, *after)):
+            yield from iter_document_changes(previous.get(key), after.get(key), f"{prefix}.{key}")
+    else:
+        yield prefix, before, after
 
 
 def _severity_for(rules: SeverityRules, field: str) -> Severity:
@@ -82,13 +105,34 @@ def _extras_changes(
         after = head.extras.get(key)
         if before == after:
             continue
+        severity = rules.extras
+        message = f"extras[{key}] 由 {before!r} 变为 {after!r}"
+        if key in SEMANTIC_EXTRAS and (before is None or after is None):
+            severity = Severity.WARN
+            side = "旧基线" if before is None else "对照指纹"
+            message = f"{side}未记录 {key}，无法判断历史口径；请对照原始 SQL 复核后补录"
+        elif key == GROUP_BY_KEY:
+            severity = Severity.BREAKING
+            message = "GROUP BY 分组维度发生变化"
+        elif key == SOURCE_DISTINCT_KEY:
+            severity = Severity.BREAKING
+            message = "下层查询的 DISTINCT 去重发生变化"
+        elif key == SOURCE_SLICE_KEY:
+            severity = Severity.BREAKING
+            message = "下层查询的截行数量、偏移、选行排序或选行方式发生变化"
+        elif key == COLUMN_SOURCES_KEY:
+            severity = rules.expression
+            message = "带列来源的指标表达式发生变化"
+        elif key == WINDOW_SPECS_KEY:
+            severity = rules.expression
+            message = "指标使用的窗口定义发生变化"
         result.append(
             FieldChange(
                 field=f"extras.{key}",
-                severity=_severity_for(rules, "extras"),
+                severity=severity,
                 before=before,
                 after=after,
-                message=f"extras[{key}] 由 {before!r} 变为 {after!r}",
+                message=message,
             )
         )
     return result
