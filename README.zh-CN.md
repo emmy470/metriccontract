@@ -541,6 +541,7 @@ dbt tests 验证数据质量；`metriccontract` 验证「指标定义本身是�
 - **v0.7.0**：支持 SQL Server、MySQL、PostgreSQL、Oracle 和部分 PL/SQL；桌面版可选方言生成契约。
 - **v0.7.1**：修复建表、建视图、写表查询的 CTE 追踪与部分日期粒度识别；扫描错误时禁止生成或覆盖契约。
 - **v0.8.0**：识别普通分组、跨表同名列、下层去重与截行及命名窗口漂移；支持逐字段的只读迁移预览。
+- **v0.9.0（计划）**：冻结退出码、JSON、Action 与契约公开边界，统一 CLI / GUI / HTML 结果，完成旧契约兼容与发布验收。
 - **后续**：SARIF / JUnit、GitLab CI / pre-commit。
 - **v1.0 候选**：CSV/Parquet 导出与仓库口径对比，连接「SQL 口径」与「结果口径」。
 

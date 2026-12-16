@@ -542,6 +542,7 @@ dbt tests validate data quality; `metriccontract` verifies whether the metric de
 - **v0.7.0**: SQL Server, MySQL, PostgreSQL, Oracle, and partial PL/SQL support; selectable dialect when generating a desktop contract.
 - **v0.7.1**: Fixed CTE tracking and some date-grain detection for CREATE TABLE, CREATE VIEW, and INSERT queries; scan errors now block contract generation or overwrite.
 - **v0.8.0**: Detect drift in regular grouping, same-named columns across tables, subquery deduplication and row limiting, and named windows; support field-by-field read-only migration previews.
+- **v0.9.0 (planned)**: Freeze the public boundaries for exit codes, JSON, the Action, and contracts; align CLI / GUI / HTML results; and complete legacy-contract compatibility and release verification.
 - **Next**: SARIF / JUnit, GitLab CI / pre-commit.
 - **v1.0 candidate**: CSV/Parquet export and repository metric comparison, connecting "SQL definitions" with "result definitions".
 
