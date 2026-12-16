@@ -4,26 +4,28 @@
 
 # metriccontract
 
-**给数据指标口径写单元测试。**
+**English** | [简体中文](README.zh-CN.md)
 
-扫描数仓 SQL，把聚合、去重、过滤、JOIN、分组、下层选行和窗口抽成语义指纹；改动 SQL 后与基线比对，在 PR 阶段指出「GMV 的哪条口径变了」，并用稳定退出码拦截。
+**Unit tests for your metric definitions.**
+
+Scan warehouse SQL and extract aggregates, deduplication, filters, joins, grouping, row selection in subqueries, and windows into a semantic fingerprint. After the SQL changes, compare it with the baseline to identify exactly which part of a metric's definition changed during PR review, and block the change with stable exit codes.
 
 [![CI](https://github.com/emmy470/metriccontract/actions/workflows/ci.yml/badge.svg)](https://github.com/emmy470/metriccontract/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/metriccontract.svg)](https://pypi.org/project/metriccontract/)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> 口径漂移是数仓里最难查的一类 bug：它不报错，只让两个部门对不上数。
-> `metriccontract` 把指标口径抽成可版本化的指纹，用 diff 告诉你这次改动改变了哪个语义，并在 PR 上直接拦下来。
+> Metric drift is one of the most insidious data-warehouse bugs: nothing crashes, but two teams stop agreeing on the numbers.
+> `metriccontract` turns metric definitions into versionable fingerprints. A semantic diff shows exactly what changed, and CI blocks it in the PR.
 
 ---
 
-## 30 秒 Quickstart
+## 30-second Quickstart
 
 ```bash
 pipx install metriccontract
 
-# 仓库自带合成示例：3 张表、4 个指标
+# The repository includes a synthetic example: 3 tables and 4 metrics.
 metriccontract check --config examples/demo-warehouse/metriccontract.yaml
 ```
 
@@ -33,7 +35,9 @@ metriccontract — 指标口径检查
 OK: 未发现口径漂移
 ```
 
-把示例中的故意漂移覆盖进去：
+The CLI currently uses Chinese labels for human-readable output. Exit codes and machine-readable formats are stable.
+
+Apply the intentional drift included in the example:
 
 ```bash
 cp examples/demo-warehouse/drift/ads_gmv_daily.sql \
@@ -51,9 +55,9 @@ metriccontract check --config examples/demo-warehouse/metriccontract.yaml
 | gmv_daily | extras.query.group_by | BREAKING | pay_date | DATE_TRUNC('WEEK', pay_date) |
 ```
 
-退出码为 `1`。
+The exit code is `1`.
 
-Windows 本地演示可用：
+On Windows, run the local demo with:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File examples/demo-warehouse/run-demo.ps1
@@ -61,52 +65,52 @@ powershell -ExecutionPolicy Bypass -File examples/demo-warehouse/run-demo.ps1
 
 ---
 
-## 它解决什么问题
+## What problem does it solve?
 
-### 1. 改了一个 WHERE，第二天看板对不上数
+### 1. One `WHERE` change and tomorrow's dashboard no longer matches
 
-**Before**：`pay_status = 'PAID'` 被改成 `pay_status IN ('PAID','SHIPPED')`，CI 全绿，代码 review 也没看出业务影响。
+**Before**: `pay_status = 'PAID'` becomes `pay_status IN ('PAID','SHIPPED')`. CI stays green, and code review misses the business impact.
 
-**After**：`metriccontract` 把 `filters` 集合变化判为 `breaking`，PR 评论直接标红并列出新增条件。
+**After**: `metriccontract` classifies the change to the `filters` set as `breaking`, highlights it in the PR comment, and lists the added condition.
 
-### 2. 自然月悄悄变成滚动 30 天
+### 2. A calendar month silently becomes a rolling 30 days
 
-**Before**：`GROUP BY month` 改成 `dt >= date_sub(current_date, 30)`，没有报错，周会上才发现同比口径不可比。
+**Before**: `GROUP BY month` becomes `dt >= date_sub(current_date, 30)`. Nothing errors. The mismatch only surfaces when YoY numbers are compared in a weekly meeting.
 
-**After**：`time_grain` / `time_column` 变化判为 `breaking`，同时把滚动窗口写入指纹。
+**After**: Changes to `time_grain` / `time_column` are classified as `breaking`, and the rolling window is recorded in the fingerprint.
 
-### 3. 每天 review 大量无意义 SQL 格式 diff
+### 3. Reviewing large volumes of meaningless SQL formatting diffs every day
 
-**Before**：改别名、加空格、调整 `IN` 顺序，都会在文本 diff 里制造噪音。
+**Before**: Renaming aliases, adding whitespace, or reordering `IN` values creates noise in text diffs.
 
-**After**：大小写、空白、表别名、`IN` 顺序、`AND/OR` 顺序、数字字面量形式归一化；语义不变则不报差异。
+**After**: Case, whitespace, table aliases, `IN` order, `AND`/`OR` order, and numeric literal forms are normalized. Semantically equivalent changes produce no diff.
 
 ---
 
-## 安装
+## Installation
 
-### 用户
+### Users
 
 ```bash
 pipx install metriccontract
-# 或
+# or
 uv tool install metriccontract
 
-# 需要最新未发布版本时：
+# For the latest unreleased version:
 pipx install "git+https://github.com/emmy470/metriccontract.git"
 ```
 
-### 独立桌面版（免 Python）
+### Standalone desktop app (no Python required)
 
-从 [v0.8.0 发布页](https://github.com/emmy470/metriccontract/releases/tag/v0.8.0)下载对应架构的应用：
+Download the application for your architecture from the [v0.8.0 release](https://github.com/emmy470/metriccontract/releases/tag/v0.8.0):
 
-| 平台 | 下载 | 使用方式 |
+| Platform | Download | Usage |
 |---|---|---|
-| Windows x64 | [GUI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.8.0/metriccontract-0.8.0-windows-x86_64-gui.exe) | 打开时不弹出控制台 |
-| Windows x64 | [CLI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.8.0/metriccontract-0.8.0-windows-x86_64.exe) | 在 PowerShell/CMD 中运行，适合脚本和 CI |
-| Linux x86_64 | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v0.8.0/metriccontract-0.8.0-linux-x86_64-gui.tar.gz) | 解包后为单文件，需图形会话 |
+| Windows x64 | [GUI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v0.8.0/metriccontract-0.8.0-windows-x86_64-gui.exe) | Opens without a console window |
+| Windows x64 | [CLI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v0.8.0/metriccontract-0.8.0-windows-x86_64.exe) | Runs in PowerShell/CMD; suitable for scripts and CI |
+| Linux x86_64 | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v0.8.0/metriccontract-0.8.0-linux-x86_64-gui.tar.gz) | A single executable after extraction; requires a graphical session |
 
-运行前请从发布页下载 [SHA256 校验清单](https://github.com/emmy470/metriccontract/releases/download/v0.8.0/SHA256SUMS.txt)。Windows 文件未签名，若 SmartScreen 提示未知发布者，请核对文件哈希再运行。
+Before running, download the [SHA-256 manifest](https://github.com/emmy470/metriccontract/releases/download/v0.8.0/SHA256SUMS.txt) from the release page. Windows binaries are unsigned. If SmartScreen reports an unknown publisher, verify the file hash before running it.
 
 ```powershell
 Get-FileHash -Path .\metriccontract-0.8.0-windows-x86_64*.exe -Algorithm SHA256
@@ -114,7 +118,7 @@ Get-FileHash -Path .\metriccontract-0.8.0-windows-x86_64*.exe -Algorithm SHA256
 .\metriccontract-0.8.0-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
-Linux 需要图形会话、glibc 和系统图形库。中文字体缺失时可安装 `fonts-noto-cjk`。下载归档和清单后，在同一目录运行：
+Linux requires a graphical session, glibc, and system graphics libraries. If Chinese fonts are missing, install `fonts-noto-cjk`. After downloading the archive and manifest into the same directory, run:
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS.txt
@@ -122,7 +126,7 @@ tar -xzf metriccontract-0.8.0-linux-x86_64-gui.tar.gz
 ./metriccontract-0.8.0-linux-x86_64-gui
 ```
 
-如需在应用菜单中启动，可在 `~/.local/share/applications/metriccontract.desktop` 保存以下内容。`Exec` 要填实际可执行文件的绝对路径；`Terminal=false` 不打开终端。
+To launch it from the application menu, save the following as `~/.local/share/applications/metriccontract.desktop`. Set `Exec` to the absolute path of the extracted executable; `Terminal=false` prevents a terminal window from opening.
 
 ```ini
 [Desktop Entry]
@@ -133,20 +137,20 @@ Terminal=false
 Categories=Development;
 ```
 
-独立桌面程序支持 `--config`、可重复的 `--path` 和 `--check-runtime`。图形启动失败时 Windows 会显示错误对话框；诊断日志位于 Windows 的 `%LOCALAPPDATA%\metriccontract\startup-error.log`，或 Linux 的 `$XDG_STATE_HOME/metriccontract/startup-error.log`（默认 `~/.local/state/metriccontract/startup-error.log`）。
+The standalone desktop application supports `--config`, repeatable `--path`, and `--check-runtime`. If the GUI fails to start, Windows displays an error dialog. Diagnostic logs are written to `%LOCALAPPDATA%\metriccontract\startup-error.log` on Windows and to `$XDG_STATE_HOME/metriccontract/startup-error.log` (default `~/.local/state/metriccontract/startup-error.log`) on Linux.
 
-### 本地构建独立桌面版
+### Building the standalone desktop app locally
 
-在目标系统上原生构建。构建机需 x86_64、Python 3.11+ 和可用的 Tkinter；Ubuntu 22.04 自带 Python 3.10，请另备较新解释器，不替换系统 Python。Linux 建议在目标范围内最老的 Ubuntu/glibc 上构建，并使用启用 Xft/Fontconfig 的 Tk（如 Ubuntu 的 `libtk8.6`），避免中文字体无法正确显示。
+Build natively on the target operating system. The build machine needs x86_64, Python 3.11+, and working Tkinter. Ubuntu 22.04 ships Python 3.10 by default; provide a newer interpreter instead of replacing the system Python. For Linux, build on the oldest Ubuntu/glibc version in your support range and use a Tk build with Xft/Fontconfig (for example, `libtk8.6` on Ubuntu) so Chinese fonts render correctly.
 
 ```bash
 python -m pip install -e ".[exe]"
 python scripts/build-desktop.py
 ```
 
-可执行文件和分平台 SHA256 清单默认保存在 `dist/desktop/`。已有同名文件时不会覆盖；可用 `--output-dir` 指定新目录。
+Executables and per-platform SHA-256 manifests are written to `dist/desktop/` by default. Existing files with the same names are not overwritten; use `--output-dir` to choose a new directory.
 
-### 从源码开发
+### Developing from source
 
 ```bash
 git clone https://github.com/emmy470/metriccontract.git
@@ -157,7 +161,7 @@ python -m pip install -U pip
 pip install -e ".[dev]"
 ```
 
-不安装也可以在项目根目录运行测试：
+Tests can also be run from the project root without installing the package:
 
 ```bash
 PYTHONPATH=src python -m unittest discover -s tests -t .
@@ -165,16 +169,16 @@ PYTHONPATH=src python -m unittest discover -s tests -t .
 
 ---
 
-## 核心命令
+## Core commands
 
-| 命令 | 用途 | 典型场景 |
+| Command | Purpose | Typical use |
 |---|---|---|
-| `metriccontract init` | 扫描 SQL，生成候选契约与基线 | 首次接入 |
-| `metriccontract check` | 当前 SQL 对比契约基线 | PR 门禁 / 本地自查 |
-| `metriccontract accept` | 复核后把当前指纹写回基线 | 有意口径变更 |
-| `metriccontract diff` | 对比两份指纹 YAML/JSON | 跨分支、跨环境比较 |
-| `metriccontract report` | 生成 Markdown / 独立 HTML 报告 | 周报、审计、PR 附件 |
-| `metriccontract gui` | 启动单窗口可视化检查与基线确认 | 本地导入 SQL、查看字段级 diff |
+| `metriccontract init` | Scan SQL and generate candidate contracts and baselines | Initial onboarding |
+| `metriccontract check` | Compare current SQL with the contract baseline | PR gate / local verification |
+| `metriccontract accept` | Write current fingerprints back to the baseline after review | Intentional definition changes |
+| `metriccontract diff` | Compare two fingerprint YAML/JSON files | Cross-branch or cross-environment comparison |
+| `metriccontract report` | Generate Markdown / standalone HTML reports | Weekly reports, audits, PR artifacts |
+| `metriccontract gui` | Launch single-window visual inspection and baseline confirmation | Import SQL locally and inspect field-level diffs |
 
 ### `init`
 
@@ -187,11 +191,11 @@ metriccontract init \
   --currency CNY
 ```
 
-`init` 只产出**候选**：指标名来自 SQL 别名，没有别名时自动派生；生成后应人工确认名称、描述、owner 与 `source`。已有输出文件时默认拒绝覆盖，可用 `--force` 显式覆盖。
+`init` produces **candidates** only. Metric names come from SQL aliases and are derived automatically when no alias exists. After generation, manually confirm the name, description, owner, and `source`. Existing output files are rejected by default; use `--force` to overwrite explicitly.
 
-任一 SQL 扫描出错时，`init` 返回 `2`，不创建或覆盖契约。`--force` 和 `--dry-run` 均不能跳过扫描错误。
+If any SQL file fails to scan, `init` returns `2` and does not create or overwrite the contract. Neither `--force` nor `--dry-run` bypasses scan errors.
 
-SQL Server、MySQL、PostgreSQL、Oracle 分别使用 `--dialect tsql`、`mysql`、`postgres`、`oracle`。`check`、`accept` 和 GitHub Action 会读取契约中的 `defaults.dialect`；一个契约对应一种方言。
+Use `--dialect tsql`, `mysql`, `postgres`, or `oracle` for SQL Server, MySQL, PostgreSQL, or Oracle. `check`, `accept`, and the GitHub Action read `defaults.dialect` from the contract; one contract maps to one dialect.
 
 ### `check`
 
@@ -202,55 +206,55 @@ metriccontract check \
   --fail-on warn
 ```
 
-输出格式：`text` / `json` / `markdown`。
+Output formats: `text` / `json` / `markdown`.
 
-只检查本次 Git 变更涉及的 SQL：
+Check only SQL affected by the current Git changes:
 
 ```bash
-# 工作区相对 HEAD 的改动
+# Working tree changes relative to HEAD
 metriccontract check --changed
 
-# CI / PR：与目标分支比较
+# CI / PR: compare with the target branch
 metriccontract check --changed --base-ref origin/main
 ```
 
-`--base-ref` 必须与 `--changed` 一起使用。删除的 SQL 文件仍会参与判断，对应指标会报告为 `missing`；本次没有 SQL 变更时扫描 0 个文件并正常通过。
+`--base-ref` must be used with `--changed`. Deleted SQL files are still considered, and their metrics are reported as `missing`. When no SQL changed, zero files are scanned and the command passes.
 
-使用 `--path` 仅扫描指定文件或目录。未覆盖的指标标记为 `unscanned`（未检查），不会算作通过或缺失；退出码只反映本次范围内的变更与错误。配置了 `source` 的指标不再用其他文件里的同名指标代替；实现文件迁移后请确认并更新 `source`。
+Use `--path` to scan only the specified files or directories. Metrics outside that scope are marked `unscanned` and count as neither passing nor missing; the exit code reflects only changes and errors in scope. A metric with a configured `source` is not replaced by a same-named metric from another file. After moving an implementation file, confirm and update `source`.
 
-退出码：
+Exit codes:
 
-| 退出码 | 含义 |
+| Exit code | Meaning |
 |---|---|
-| `0` | 无 warn/breaking 漂移（取决于 `--fail-on`） |
-| `1` | 存在达到阈值的漂移 |
-| `2` | 契约、YAML、SQL 解析或配置错误，或扫描范围内存在无法唯一判定的指标 |
+| `0` | No warn/breaking drift (subject to `--fail-on`) |
+| `1` | Drift at or above the threshold |
+| `2` | Contract, YAML, SQL parsing, or configuration error, or metrics in scope cannot be uniquely resolved |
 
 ### `accept`
 
-人工复核 SQL 变更后，把当前语义指纹写回契约基线：
+After manually reviewing SQL changes, write the current semantic fingerprints back to the contract baseline:
 
 ```bash
-# 先预览，不写文件
+# Preview first; do not write files
 metriccontract accept \
   --config metriccontract.yaml \
-  --reason "已复核支付状态口径调整" \
+  --reason "Reviewed and approved payment-status scope change" \
   --dry-run
 
-# 只接受本次变更涉及、且匹配 gmv_* 的指标
+# Accept only metrics affected by the current change and matching gmv_*
 metriccontract accept --changed --metric "gmv_*" \
-  --reason "已复核 GMV 金额字段调整"
+  --reason "Reviewed and approved GMV amount field change"
 ```
 
-安全行为：
+Safety behavior:
 
-- 只更新契约中已登记的指标；SQL 里出现但契约未登记的新指标不会被自动加入。
-- 指标缺失或不在检查范围时保留原基线，不删除指标。
-- 任一扫描文件存在解析错误，或选中的同名指标无法唯一匹配时，拒绝写回。
-- 写回使用同目录临时文件 + 原子替换，避免中途失败留下半个 YAML。
-- 会按规范格式重写整个契约，提交前应检查 diff；`reason` 必须写明业务原因。
+- Only metrics already registered in the contract are updated. New metrics found in SQL are not added automatically.
+- Missing or out-of-scope metrics keep their existing baseline and are never deleted.
+- Writeback is refused if any scanned file has a parse error or a selected same-named metric cannot be matched uniquely.
+- Writeback uses a temporary file in the same directory followed by an atomic replace, avoiding a half-written YAML file.
+- The entire contract is rewritten in canonical form, so review the diff before committing. `reason` must state the business justification.
 
-推荐流程是 `check` 看到漂移 → 人工确认 SQL 变更 → `accept --reason ...` → 再跑一次 `check` → 提交 PR。
+Recommended flow: run `check` and inspect the drift, manually confirm the SQL change, run `accept --reason ...`, run `check` again, then commit the PR.
 
 ### `diff`
 
@@ -269,18 +273,17 @@ metriccontract report \
   --out reports
 ```
 
-生成单文件 `reports/metriccontract-report.html`，内联 CSS，无 CDN、无网络依赖。
-报告顶部包含状态卡片、通过率、指标状态分布和字段变更等级可视化。
+This generates a single-file `reports/metriccontract-report.html` with inline CSS and no CDN or network dependency. The top of the report includes status cards, pass rate, metric-status distribution, and a visualization of field-change severities.
 
 ### `gui`
 
-不需要记命令行参数时，可以启动本地单窗口界面：
+If you do not want to remember CLI flags, start the local single-window interface:
 
 ```bash
 metriccontract gui --config metriccontract.yaml
 ```
 
-也可以在启动时预导入一个或多个 SQL 文件、目录：
+You can also pre-import one or more SQL files or directories at startup:
 
 ```bash
 metriccontract gui \
@@ -289,39 +292,39 @@ metriccontract gui \
   --path warehouse/sql/dwd
 ```
 
-界面支持：
+The interface supports:
 
-- 选择契约文件；
-- 没有契约文件时，导入 SQL 后先选「新契约方言」，再点击「生成默认契约…」或运行检查并确认生成；已有契约按其 `defaults.dialect` 检查，不受下拉框影响；
-- 多选导入 SQL 文件或目录；未导入时使用契约中的 `sql_paths` / `source`，导入后只扫描所选路径，未覆盖的指标显示为「未检查」；
-- 按指标查看通过、漂移、新增、缺失、未检查或无法判定；
-- 顶部健康概览显示状态计数、已判定项通过率和字段变更等级；
-- 拖动分隔线调整指标表与详情的宽度；选中变更字段后并排查看完整的基线与当前值，不截断长表达式；
-- 扫描在后台运行，期间仍可调整窗口，不能重复扫描、导出旧结果或写回；重查会清空上次结果，底部诊断显示文件、可用行号和原因；
-- 填写变更原因后确认写回基线；只允许写回已登记指标的漂移或缺 baseline 项，不会自动登记 SQL 中出现的新指标；
-- 导出独立 HTML 报告；
-- 使用 F5 或 Ctrl+Enter 重新检查。
+- Selecting a contract file.
+- When no contract exists, choosing a dialect for a new contract after importing SQL, then clicking "Generate default contract..." or running a check and confirming generation. Existing contracts are checked according to their `defaults.dialect`, independent of the dropdown.
+- Importing multiple SQL files or directories. Without imports, the contract's `sql_paths` / `source` entries are used. With imports, only selected paths are scanned, and metrics outside that scope are shown as "Unchecked".
+- Viewing each metric as passing, drifted, new, missing, unchecked, or indeterminate.
+- Seeing status counts, pass rate for resolved items, and field-change severities in the top health overview.
+- Dragging the splitter to resize the metric table and detail panes. Selecting a changed field shows complete before/after values side by side without truncating long expressions.
+- Running scans in the background while the window remains responsive. Rescanning, exporting stale results, and writeback are disabled during a scan. A new scan clears the previous results, and diagnostics at the bottom show the file, available line number, and reason.
+- Entering a change reason and confirming writeback to the baseline. Writeback is limited to drift or missing-baseline items for registered metrics; new metrics found in SQL are never registered automatically.
+- Exporting a standalone HTML report.
+- Rechecking with F5 or Ctrl+Enter.
 
-#### 范围管理、筛选与安全写回
+#### Scope management, filtering, and safe writeback
 
-- 选中导入项后点击「移除选中」或按 Delete；移除只改变扫描范围，不删除本地文件。界面显示「按完整契约检查」或「仅检查导入项」，并按实际范围与排除规则统计去重后的 SQL 文件数。切换契约或导入项后，上次结果标为「需重查」；重新检查前不能写回或导出。
-- 输入指标名或 SQL 来源路径的片段，可组合状态和最高变更等级。筛选只影响表格，不改变概览计数或默认 HTML 报告范围。可以复制当前指标的来源或全部字段差异，复制内容不截断。
-- 选中可接受的指标、填写原因，再点「预览并写回…」。预览显示此次写入的各字段前后值和审计信息。确认后复核本次扫描范围内的 SQL 文件清单、文件内容和契约原文；发现变动或匹配有歧义则拒绝写回。
-- 写回时先在契约同目录生成 `.metriccontract-<原文件名>.<随机名>.bak`，再原子替换原契约。备份失败或取消不会修改契约。只更新选中指标的数据，YAML 排版和注释可能变化；备份保留原始字节。需恢复时，先另存当前契约，再把界面提示的备份复制回原契约路径，并重新检查。写回期间请勿在其他应用同时编辑契约或 SQL；备份包含原契约内容，请勿提交到 Git 或上传。
+- Select imported items and click "Remove selected" or press Delete. Removal changes only the scan scope and does not delete local files. The interface shows "Check full contract" or "Check imported items only" and counts deduplicated SQL files using the actual scope and exclusion rules. Switching contracts or imports marks previous results as "Needs recheck"; writeback and export are disabled until the check is rerun.
+- Search by metric name or SQL source path, optionally combined with status and highest change severity. Filtering affects only the table, not overview counts or the default HTML report scope. You can copy the current metric's sources or all field differences without truncation.
+- Select acceptable metrics, enter a reason, and click "Preview and write back...". The preview shows before/after values and audit information for every field to be written. After confirmation, the application rechecks the SQL file list, file contents, and original contract in the scan scope, and refuses writeback if anything changed or matching is ambiguous.
+- Writeback first creates `.metriccontract-<original-name>.<random>.bak` next to the contract, then atomically replaces the contract. Backup failure or cancellation leaves the contract unchanged. Only selected metrics are updated; YAML layout and comments may change, while the backup preserves the original bytes. To restore, save the current contract elsewhere, copy the backup shown by the interface back to the original contract path, and recheck. Do not edit the contract or SQL in another application during writeback. The backup contains the original contract and must not be committed to Git or uploaded.
 
-启动前可检查 Tkinter 环境：
+Check the Tkinter environment before startup:
 
 ```bash
 metriccontract gui --check-runtime
 ```
 
-GUI 仍然只解析本地 SQL，不连数据库、不执行 SQL、不上传 SQL 或数据。Python 安装版需要本机 Tkinter；独立桌面版已内置 Python 和 Tcl/Tk，Linux 仍需图形会话。
+The GUI still parses local SQL only: it does not connect to a database, execute SQL, or upload SQL or data. The Python installation requires local Tkinter; the standalone app bundles Python and Tcl/Tk, while Linux still requires a graphical session.
 
 ---
 
-## 契约文件
+## Contract file
 
-默认文件名 `metriccontract.yaml`，schema 见 [docs/contract-schema.md](docs/contract-schema.md)。
+The default filename is `metriccontract.yaml`. See [docs/contract-schema.md](docs/contract-schema.md) for the schema.
 
 ```yaml
 version: 1
@@ -342,7 +345,7 @@ exclude:
 
 metrics:
   - name: gmv_daily
-    description: "已支付订单金额（不含退款）"
+    description: "Paid order amount (excluding refunds)"
     source: "ads/ads_gmv_daily.sql"
     owner: "@data-team"
     baseline:
@@ -359,7 +362,7 @@ metrics:
         currency: CNY
         timezone: Asia/Shanghai
       recorded_at: "2026-12-01"
-      reason: "首次登记基线"
+      reason: "Initial baseline"
     severity:
       filters: breaking
       time_grain: breaking
@@ -368,42 +371,42 @@ metrics:
 fail_on: warn
 ```
 
-`exclude.paths` 支持目录前缀和 glob，按契约文件所在目录解析；`exclude.metrics` 支持指标名 glob。匹配大小写不敏感。被排除的指标不参与漂移、新增、缺失判定，也不会被 `accept` 写回；报告摘要会显示排除数量。
+`exclude.paths` supports directory prefixes and globs relative to the directory containing the contract; `exclude.metrics` supports metric-name globs. Matching is case-insensitive. Excluded metrics are not evaluated for drift, new, or missing status, and `accept` does not write them. Report summaries show the excluded count.
 
-### 指纹字段
+### Fingerprint fields
 
-| 字段 | 含义 |
+| Field | Meaning |
 |---|---|
-| `model` | 主表 |
+| `model` | Primary table |
 | `aggregate` | `sum` / `count` / `count_distinct` / `avg` / `min` / `max` / `ratio` / `mixed` |
-| `expression` | 归一化聚合表达式 |
-| `filters` | `WHERE` 条件集合 + `HAVING` 条件集合 |
+| `expression` | Normalized aggregate expression |
+| `filters` | Set of `WHERE` conditions plus `HAVING` conditions |
 | `time_grain` | `day` / `week` / `month` / `year` / `rolling_30d` / `none` |
-| `time_column` | 时间列 |
-| `distinct_keys` | 去重键 |
-| `joins` | 参与 join 的表与条件 |
-| `currency` / `timezone` | 单位与统计时区 |
-| `extras` | 扩展语义，如 `window.1.partition_by`、`window.1.order_by`、`window.1.frame`、`rolling_window` |
+| `time_column` | Time column |
+| `distinct_keys` | Deduplication keys |
+| `joins` | Tables and conditions involved in joins |
+| `currency` / `timezone` | Unit and reporting timezone |
+| `extras` | Extended semantics such as `window.1.partition_by`, `window.1.order_by`, `window.1.frame`, and `rolling_window` |
 
-### 判定规则
+### Change rules
 
-| 变化 | 默认等级 |
+| Change | Default severity |
 |---|---|
-| `filters` 增删 | `breaking` |
+| `filters` added or removed | `breaking` |
 | `time_grain` / `time_column` | `breaking` |
 | `currency` / `timezone` | `breaking` |
 | `expression` / `aggregate` | `warn` |
 | `distinct_keys` / `joins` / `model` | `warn` |
 | `extras` | `info` |
-| 仅空白、大小写、别名、`IN` 顺序等噪音 | 无差异 |
+| Whitespace, case, aliases, `IN` order, and similar noise only | No diff |
 
-每个指标可用 `severity:` 覆盖默认等级。例如历史指标暂时允许 `filters: warn`，但建议正式口径保持 `breaking`。
+Each metric can override the defaults with `severity:`. For example, a legacy metric may temporarily allow `filters: warn`, but production definitions should remain `breaking`.
 
 ---
 
 ## GitHub Action
 
-仓库内提供 composite Action，源码见 [action/action.yml](action/action.yml)。
+The repository provides a composite Action; see [action/action.yml](action/action.yml).
 
 ```yaml
 name: metriccontract
@@ -427,7 +430,7 @@ jobs:
           fail_on: breaking
 ```
 
-只检查 PR 变更 SQL 时，必须获取完整历史并传入 base SHA：
+To check only SQL changed in the PR, fetch the full history and pass the base SHA:
 
 ```yaml
 steps:
@@ -440,20 +443,20 @@ steps:
       base_ref: ${{ github.event.pull_request.base.sha }}
 ```
 
-Action 会：
+The Action will:
 
-1. 运行 `metriccontract check --format markdown`；
-2. 写 Step Summary / 控制台报告；
-3. 用隐藏 marker 更新同一条 PR 评论，避免每次 push 堆评论；
-4. 按 `fail_on` 返回检查状态。
+1. Run `metriccontract check --format markdown`.
+2. Write the report to the Step Summary and the console.
+3. Update the same PR comment using a hidden marker instead of stacking a new comment on every push.
+4. Return the check status according to `fail_on`.
 
-详细说明见 [docs/github-action.md](docs/github-action.md)。
+See [docs/github-action.md](docs/github-action.md) for details.
 
 ---
 
 ## Dogfooding
 
-本仓库自身用 `metriccontract` 检查 `examples/demo-warehouse`：
+This repository uses `metriccontract` to check `examples/demo-warehouse`:
 
 ```bash
 metriccontract check --config examples/demo-warehouse/metriccontract.yaml
@@ -462,97 +465,97 @@ metriccontract report \
   --format html --out examples/demo-warehouse/reports
 ```
 
-示例仓包含：
+The example contains:
 
-- 3 张合成表：`demo_orders`、`demo_order_items`、`demo_regions`
-- 4 个指标：GMV、支付订单数、退款率、AOV
-- 1 个故意漂移：支付状态范围扩大 + 日粒度改为周粒度
-- 全部数据为合成数据，不含任何企业库名、客户名或连接串
+- 3 synthetic tables: `demo_orders`, `demo_order_items`, and `demo_regions`
+- 4 metrics: GMV, paid order count, refund rate, and AOV
+- 1 intentional drift: expanded payment-status scope and day grain changed to week grain
+- Synthetic data only, with no enterprise database names, customer names, or connection strings
 
 ---
 
-## 与替代方案的差异
+## How it differs from alternatives
 
-| 方案 | 强项 | 不覆盖的部分 |
+| Alternative | Strengths | What it does not cover |
 |---|---|---|
-| dbt Semantic Layer / MetricFlow | 语义层建模、指标编译 | 需要 dbt；不直接覆盖 Hive/Doris 原始 SQL 的「两份实现是否一致」 |
-| DataHub / OpenLineage | 表级血缘、平台治理 | 需要部署与服务栈；不是「口径语义 diff」 |
-| sqlfluff 等 SQL lint | 语法、风格、规范 | 不理解聚合、过滤条件、时间窗口的业务语义 |
-| 人工 review | 灵活 | 慢、漏、不可追溯、无稳定退出码 |
-| `metriccontract` | 原始 SQL 口径指纹 + 语义 diff + PR 门禁 | 当前版本不连库、不做血缘图、不做自动修复 |
+| dbt Semantic Layer / MetricFlow | Semantic-layer modeling and metric compilation | Requires dbt; does not directly check whether two Hive/Doris raw SQL implementations agree |
+| DataHub / OpenLineage | Table-level lineage and platform governance | Requires deployment and a service stack; not a semantic diff of metric definitions |
+| SQL linters such as sqlfluff | Syntax, style, and conventions | Do not understand the business semantics of aggregates, filters, and time windows |
+| Manual review | Flexible | Slow, error-prone, untraceable, and has no stable exit codes |
+| `metriccontract` | Raw SQL metric fingerprints + semantic diff + PR gate | The current version does not connect to databases, build lineage graphs, or apply automatic fixes |
 
 ---
 
 ## FAQ
 
-**Q1：会执行我的 SQL 吗？**
+**Q1: Does it execute my SQL?**
 
-不会。只解析 AST 和做字符串归一化，不连数据库、不执行 SQL。
+No. It parses the AST and normalizes strings only. It does not connect to a database or execute SQL.
 
-**Q2：会上传 SQL 或数据吗？**
+**Q2: Does it upload SQL or data?**
 
-不会。核心路径完全本地；Action 只把生成的 Markdown 报告发到当前 PR 评论。
+No. The core path is fully local. The Action posts only the generated Markdown report to the current PR comment.
 
-**Q3：支持哪些方言？**
+**Q3: Which dialects are supported?**
 
-当前版本接受 `hive`、`doris`、`presto`、`clickhouse`、`spark`、`trino`，以及 SQL Server（`tsql`）、`mysql`、PostgreSQL（`postgres`）、`oracle`。Oracle 支持普通 SQL，以及简单匿名块和存储过程中直接写出的静态 `SELECT ... INTO`；不分析动态 SQL 或过程控制流。详见 [方言说明](docs/dialect-notes.md)。
+The current version accepts `hive`, `doris`, `presto`, `clickhouse`, `spark`, `trino`, SQL Server (`tsql`), `mysql`, PostgreSQL (`postgres`), and `oracle`. Oracle support includes regular SQL and static `SELECT ... INTO` statements written directly in simple anonymous blocks and stored procedures; dynamic SQL and procedural control flow are not analyzed. See [dialect notes](docs/dialect-notes.md).
 
-**Q4：SQL 解析失败怎么办？**
+**Q4: What should I do when SQL parsing fails?**
 
-`check` 会报告文件和可用行号，返回退出码 `2`。请先核对所选方言；如遇不支持的过程脚本，请将指标查询单独导出为 `.sql`，不要换用其他方言强行解析。
+`check` reports the file and available line number and returns exit code `2`. First verify the selected dialect. For unsupported procedural scripts, export the metric query to a separate `.sql` file instead of forcing it through another dialect.
 
-**Q5：为什么 `init` 不直接改我的 SQL？**
+**Q5: Why doesn't `init` modify my SQL directly?**
 
-口径识别是半自动的。`init` 只生成候选，名称、描述、owner、严重等级需要人确认，避免工具替你定义业务。
+Metric identification is semi-automatic. `init` generates candidates only; names, descriptions, owners, and severities require human confirmation so the tool does not define business semantics for you.
 
-**Q6：别名、空格、大小写变化会报错吗？**
+**Q6: Will alias, whitespace, or case changes be reported?**
 
-纯格式变化不会。字符串里的大小写、空格、前导零与影响运算优先级的括号会保留。若旧基线已丢失这些语义，首次复检可能出现差异；先用 `metriccontract check` 查看字段差异并对照原基准 SQL，再用 `metriccontract accept --dry-run` 确认拟更新的指标，不要批量接受。
+Pure formatting changes are not reported. Case inside string literals, whitespace inside strings, leading zeros, and parentheses that affect operator precedence are preserved. If an older baseline lost those semantics, the first recheck may show differences. Use `metriccontract check` to inspect field differences against the original baseline SQL, then use `metriccontract accept --dry-run` to confirm the proposed metrics; do not bulk-accept.
 
-**Q7：可以只检查一个指标吗？**
+**Q7: Can I check only one metric?**
 
-可以。在契约中只保留该 metric，或用 `--path` 指向包含它的 SQL 文件。
+Yes. Keep only that metric in the contract, or use `--path` to point at the SQL file that contains it.
 
-**Q8：怎么接受一次有意的口径变更？**
+**Q8: How do I accept an intentional definition change?**
 
-先确认 SQL 变更是业务需要的，再运行 `metriccontract accept --reason "变更原因"`。建议先用 `--dry-run` 预览，并可配合 `--metric` / `--changed` 缩小范围。命令只改写契约中已有指标，不删除缺失指标，不自动登记新指标；提交前仍需 review YAML diff。
+First confirm that the SQL change is required by the business, then run `metriccontract accept --reason "why it changed"`. Preview with `--dry-run` and narrow the scope with `--metric` / `--changed` when useful. The command rewrites only metrics already present in the contract, does not delete missing metrics, and does not register new metrics automatically. Review the YAML diff before committing.
 
-**Q9：和 dbt tests 有什么区别？**
+**Q9: How is this different from dbt tests?**
 
-dbt tests 验证数据质量；`metriccontract` 验证「指标定义本身是否被改动」。两者互补。
+dbt tests validate data quality; `metriccontract` verifies whether the metric definition itself changed. They are complementary.
 
-**Q10：为什么退出码不是 0/1 二值？**
+**Q10: Why are there three exit codes instead of only 0/1?**
 
-`2` 专门表示配置/解析错误，避免 CI 把「工具没跑起来」误判成「口径漂移」。
+`2` specifically means a configuration or parsing error, preventing CI from mistaking "the tool did not run correctly" for "the metric definition drifted".
 
 ---
 
 ## Roadmap
 
-- **v0.2.0**：已完成，语义正确性加固（CTE/子查询、窗口函数、滚动窗口）。
-- **v0.2.1**：已完成，基线自动接受、排除规则、仅检查变更文件。
-- **v0.3.0**：已完成，单程序可视化、文件导入、可视化 diff 与确认更新基线。
-- **v0.4.0**：已完成，默认契约、健康概览可视化、LOGO 与单文件图标。
-- **v0.4.1**：已完成，修复同名指标误报缺失及基线匹配。
-- **v0.5.0**：指标判定准确性加固、后台扫描与并排差异、Windows / Linux 独立桌面版。
-- **v0.6.0**：导入范围管理、搜索筛选与完整差异复制、预览并备份后写回基线。
-- **v0.8.0**：识别普通分组、跨表同名列、下层去重与截行及命名窗口漂移；支持逐字段的只读迁移预览。
-- **v0.7.1**：修复建表、建视图、写表查询的 CTE 追踪与部分日期粒度识别；扫描错误时禁止生成或覆盖契约。
-- **v0.7.0**：支持 SQL Server、MySQL、PostgreSQL、Oracle 和部分 PL/SQL；桌面版可选方言生成契约。
-- **后续**：SARIF / JUnit、GitLab CI / pre-commit。
-- **v1.0 候选**：CSV/Parquet 导出与仓库口径对比，连接「SQL 口径」与「结果口径」。
+- **v0.2.0**: Done. Hardened semantic correctness (CTEs/subqueries, window functions, rolling windows).
+- **v0.2.1**: Done. Automatic baseline acceptance, exclusion rules, and changed-files-only checks.
+- **v0.3.0**: Done. Standalone visualization, file imports, visual diffs, and confirmed baseline updates.
+- **v0.4.0**: Done. Default contracts, health-overview visualization, logo, and single-file icon.
+- **v0.4.1**: Done. Fixed false missing reports and baseline matching for metrics with the same name.
+- **v0.5.0**: Hardened metric judgments, background scanning with side-by-side diffs, and standalone Windows / Linux desktop apps.
+- **v0.6.0**: Import-scope management, search and filtering, full diff copying, and preview/backup before baseline writeback.
+- **v0.7.0**: SQL Server, MySQL, PostgreSQL, Oracle, and partial PL/SQL support; selectable dialect when generating a desktop contract.
+- **v0.7.1**: Fixed CTE tracking and some date-grain detection for CREATE TABLE, CREATE VIEW, and INSERT queries; scan errors now block contract generation or overwrite.
+- **v0.8.0**: Detect drift in regular grouping, same-named columns across tables, subquery deduplication and row limiting, and named windows; support field-by-field read-only migration previews.
+- **Next**: SARIF / JUnit, GitLab CI / pre-commit.
+- **v1.0 candidate**: CSV/Parquet export and repository metric comparison, connecting "SQL definitions" with "result definitions".
 
 ---
 
-## License / Contributing / 文档
+## License / Contributing / Documentation
 
 - License: [Apache-2.0](LICENSE)
-- 贡献指南：[CONTRIBUTING.md](CONTRIBUTING.md)
-- 变更记录：[CHANGELOG.md](CHANGELOG.md)
-- 方言说明：[docs/dialect-notes.md](docs/dialect-notes.md)
-- 契约 schema：[docs/contract-schema.md](docs/contract-schema.md)
-- Action 文档：[docs/github-action.md](docs/github-action.md)
+- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Changelog: [CHANGELOG.md](CHANGELOG.md)
+- Dialect notes: [docs/dialect-notes.md](docs/dialect-notes.md)
+- Contract schema: [docs/contract-schema.md](docs/contract-schema.md)
+- Action documentation: [docs/github-action.md](docs/github-action.md)
 
-## 作者与致谢
+## Author and acknowledgements
 
-- **作者**：GitHub：https://github.com/emmy470 ｜  Gitee：https://gitee.com/KingSleyF
+- **Author**: GitHub: https://github.com/emmy470 | Gitee: https://gitee.com/KingSleyF
