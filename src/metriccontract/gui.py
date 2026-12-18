@@ -35,7 +35,7 @@ from .gui_dashboard import (
 from .gui_model import GuiController, MetricRow, build_metric_rows, format_metric_diff
 from .models import CheckItem, CheckReport, FieldChange
 from .report import render_html
-from .report.common import format_value
+from .report.common import format_value, scan_issue_rows
 
 BACKGROUND = "#edf2f8"
 SURFACE = "#ffffff"
@@ -1079,10 +1079,21 @@ class MetricContractApp:
             )
         pass_rate = f"{self.dashboard_data.pass_rate:.0%}" if self.dashboard_data.checked else "—"
         counts = self.dashboard_data.severity_counts
-        self.health_var.set(
-            f"已判定项通过率 {pass_rate}   ·   字段差异 {sum(counts.values())}"
+        unverified = (
+            self.dashboard_data.status_counts["error"]
+            + self.dashboard_data.status_counts["unscanned"]
+        )
+        health = (
+            f"已判定项通过率 {pass_rate} · {self.dashboard_data.checked}/"
+            f"{self.dashboard_data.total} 已判定"
+        )
+        if unverified:
+            health += f" · 未判定 {unverified}"
+        health += (
+            f" · 字段差异 {sum(counts.values())}"
             f"（BREAKING {counts['breaking']} / WARN {counts['warn']} / INFO {counts['info']}）"
         )
+        self.health_var.set(health)
         self._draw_dashboard(self.dashboard_data)
 
     def _draw_dashboard(self, data: DashboardData | None) -> None:
@@ -1180,14 +1191,20 @@ class MetricContractApp:
         report = self.report
         if report is None:
             return
-        lines = [
-            f"{issue.source}{f':{issue.line}' if issue.line > 0 else ''}"
-            f" [{issue.severity.upper()}] {issue.message}"
-            for issue in report.scan_issues
-        ]
+        issue_rows = scan_issue_rows(report)
+        lines = []
+        for issue in issue_rows:
+            location = (
+                f"{issue['source']}:{issue['line']}" if issue["line"] > 0 else issue["source"]
+            )
+            lines.append(f"{location} [{issue['severity']}] {issue['message']}")
+        for item in report.unverified_items:
+            label = STATUS_LABELS.get(item.status, item.status)
+            lines.append(f"指标 {item.metric} [{label}] {item.message or item.status}")
         if report.excluded_metrics:
             lines.append("排除指标: " + ", ".join(report.excluded_metrics))
-        self.issue_title_var.set(f"扫描诊断 · {len(report.scan_issues)} 条")
+        diagnostic_count = len(report.scan_issues) + len(report.unverified_items)
+        self.issue_title_var.set(f"扫描诊断 · {diagnostic_count} 条")
         self.issue_text.configure(height=2 if lines else 1)
         self._set_text(self.issue_text, "\n".join(lines) if lines else "无扫描问题。")
 

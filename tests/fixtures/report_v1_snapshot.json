@@ -1,0 +1,162 @@
+{
+  "version": 1,
+  "summary": {
+    "items": {
+      "pass": 1,
+      "drift": 1,
+      "new": 1,
+      "missing": 1,
+      "error": 1,
+      "unscanned": 1
+    },
+    "changes": {
+      "breaking": 1,
+      "warn": 2,
+      "info": 3
+    },
+    "scanned_files": 7,
+    "excluded": 1,
+    "has_error": true,
+    "has_warn_or_breaking": true
+  },
+  "config_path": "metriccontract.yaml",
+  "excluded_metrics": [
+    "legacy_metric"
+  ],
+  "items": [
+    {
+      "metric": "pass_metric",
+      "source": "sql/pass.sql",
+      "status": "pass",
+      "diff": {
+        "metric": "pass_metric",
+        "base_digest": "sha256:base-pass",
+        "head_digest": "sha256:head-pass",
+        "changes": [
+          {
+            "field": "extras.query.group_by",
+            "severity": "info",
+            "before": "[\"orders\".pay_date]",
+            "after": "[\"orders\".pay_date, \"orders\".region_id]",
+            "message": "新增分组维度记录"
+          }
+        ],
+        "new_metric": false,
+        "removed_metric": false,
+        "error": null
+      },
+      "message": null
+    },
+    {
+      "metric": "drift_metric",
+      "source": "sql/drift.sql",
+      "status": "drift",
+      "diff": {
+        "metric": "drift_metric",
+        "base_digest": "sha256:base-drift",
+        "head_digest": "sha256:head-drift",
+        "changes": [
+          {
+            "field": "filters",
+            "severity": "breaking",
+            "before": "pay_status = 'PAID' AND channel_1 = 'ONLINE' AND channel_2 = 'ONLINE' AND channel_3 = 'ONLINE' AND channel_4 = 'ONLINE' AND channel_5 = 'ONLINE' AND channel_6 = 'ONLINE' AND channel_7 = 'ONLINE' AND channel_8 = 'ONLINE' AND channel_9 = 'ONLINE' AND channel_10 = 'ONLINE' AND channel_11 = 'ONLINE' AND channel_12 = 'ONLINE'",
+            "after": "pay_status IN ('PAID', 'SHIPPED') AND channel_1 = 'ONLINE' AND channel_2 = 'ONLINE' AND channel_3 = 'ONLINE' AND channel_4 = 'ONLINE' AND channel_5 = 'ONLINE' AND channel_6 = 'ONLINE' AND channel_7 = 'ONLINE' AND channel_8 = 'ONLINE' AND channel_9 = 'ONLINE' AND channel_10 = 'ONLINE' AND channel_11 = 'ONLINE' AND channel_12 = 'ONLINE'",
+            "message": "过滤条件变化"
+          },
+          {
+            "field": "expression",
+            "severity": "warn",
+            "before": "SUM(paid_amount)",
+            "after": "SUM(order_amount)",
+            "message": "聚合表达式变化"
+          },
+          {
+            "field": "extras.query.group_by",
+            "severity": "info",
+            "before": "[\"orders\".pay_date]",
+            "after": "[\"orders\".pay_date, \"orders\".region_id]",
+            "message": "分组维度变化"
+          }
+        ],
+        "new_metric": false,
+        "removed_metric": false,
+        "error": null
+      },
+      "message": null
+    },
+    {
+      "metric": "new_metric",
+      "source": "sql/new.sql",
+      "status": "new",
+      "diff": {
+        "metric": "new_metric",
+        "base_digest": null,
+        "head_digest": "sha256:head-new",
+        "changes": [
+          {
+            "field": "metric",
+            "severity": "info",
+            "before": null,
+            "after": "new_metric",
+            "message": "契约中未登记 baseline"
+          }
+        ],
+        "new_metric": true,
+        "removed_metric": false,
+        "error": null
+      },
+      "message": "契约中未登记 baseline"
+    },
+    {
+      "metric": "missing_metric",
+      "source": "sql/missing.sql",
+      "status": "missing",
+      "diff": {
+        "metric": "missing_metric",
+        "base_digest": "sha256:base-missing",
+        "head_digest": null,
+        "changes": [
+          {
+            "field": "metric",
+            "severity": "warn",
+            "before": "missing_metric",
+            "after": null,
+            "message": "本次扫描未找到该指标的实现"
+          }
+        ],
+        "new_metric": false,
+        "removed_metric": true,
+        "error": null
+      },
+      "message": "未找到当前 SQL 实现"
+    },
+    {
+      "metric": "error_metric",
+      "source": "sql/ambiguous.sql",
+      "status": "error",
+      "diff": null,
+      "message": "同名指标匹配有歧义，请核对来源与 SQL 实现"
+    },
+    {
+      "metric": "unscanned_metric",
+      "source": "sql/outside.sql",
+      "status": "unscanned",
+      "diff": null,
+      "message": "指标来源不在本次导入范围"
+    }
+  ],
+  "scan_issues": [
+    {
+      "source": "sql/broken.sql",
+      "line": 3,
+      "message": "SQL 解析失败: synthetic parse error",
+      "severity": "error"
+    },
+    {
+      "source": "sql/legacy.sql",
+      "line": 1,
+      "message": "合成警告",
+      "severity": "warn"
+    }
+  ]
+}

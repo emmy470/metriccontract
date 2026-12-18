@@ -5,16 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .models import CheckReport
+from .report.common import (
+    SEVERITY_LABELS,
+    SEVERITY_ORDER,
+    STATUS_LABELS,
+    STATUS_ORDER,
+)
 
-STATUS_ORDER = ("pass", "drift", "new", "missing", "error", "unscanned")
-STATUS_LABELS = {
-    "pass": "通过",
-    "drift": "漂移",
-    "new": "新增",
-    "missing": "缺失",
-    "error": "错误",
-    "unscanned": "未检查",
-}
 STATUS_COLORS = {
     "pass": "#1a7f37",
     "drift": "#cf222e",
@@ -24,17 +21,22 @@ STATUS_COLORS = {
     "unscanned": "#57606a",
 }
 
-SEVERITY_ORDER = ("breaking", "warn", "info")
-SEVERITY_LABELS = {
-    "breaking": "BREAKING",
-    "warn": "WARN",
-    "info": "INFO",
-}
 SEVERITY_COLORS = {
     "breaking": "#cf222e",
     "warn": "#9a6700",
     "info": "#0969da",
 }
+
+__all__ = [
+    "DashboardData",
+    "SEVERITY_COLORS",
+    "SEVERITY_LABELS",
+    "SEVERITY_ORDER",
+    "STATUS_COLORS",
+    "STATUS_LABELS",
+    "STATUS_ORDER",
+    "build_dashboard",
+]
 
 
 @dataclass(frozen=True)
@@ -52,7 +54,8 @@ class DashboardData:
 def build_dashboard(report: CheckReport) -> DashboardData:
     """Summarize a report into values the Tk canvas and HTML cards can render."""
 
-    counts = {"unscanned": 0, **report.counts()}
+    counts = {status: 0 for status in STATUS_ORDER}
+    counts.update(report.counts())
     total = sum(counts.values())
     checked = report.checked_count
     return DashboardData(
@@ -65,5 +68,6 @@ def build_dashboard(report: CheckReport) -> DashboardData:
         missing_metrics=tuple(
             sorted(item.metric for item in report.items if item.status == "missing")
         ),
-        error_issues=sum(issue.severity == "error" for issue in report.scan_issues),
+        error_issues=counts["error"]
+        + sum(issue.severity == "error" for issue in report.scan_issues),
     )

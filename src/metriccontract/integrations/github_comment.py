@@ -50,6 +50,19 @@ def _pull_request_number(event: dict[str, Any]) -> int | None:
     return None
 
 
+def _find_existing_comment(comments_url: str, token: str) -> dict[str, Any] | None:
+    for page in range(1, 11):
+        comments = _request("GET", f"{comments_url}?per_page=100&page={page}", token)
+        if not isinstance(comments, list):
+            return None
+        for comment in comments:
+            if isinstance(comment, dict) and MARKER in str(comment.get("body", "")):
+                return comment
+        if len(comments) < 100:
+            return None
+    return None
+
+
 def main() -> int:
     token = os.environ.get("GITHUB_TOKEN", "")
     repository = os.environ.get("GITHUB_REPOSITORY", "")
@@ -68,18 +81,19 @@ def main() -> int:
     if number is None:
         print("metriccontract: 当前事件不是 PR/Issue，跳过评论")
         return 0
-    body = Path(report_path).read_text(encoding="utf-8")
+    try:
+        body = Path(report_path).read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"metriccontract: 无法读取报告，跳过 PR 评论（不影响检查结果）: {exc}")
+        return 0
+    if not body.strip():
+        print("metriccontract: 报告为空，跳过 PR 评论（不影响检查结果）")
+        return 0
     if MARKER not in body:
         body = MARKER + "\n" + body
     comments_url = f"{api_url}/repos/{repository}/issues/{number}/comments"
     try:
-        comments = _request("GET", comments_url + "?per_page=100", token)
-        existing = None
-        if isinstance(comments, list):
-            for comment in comments:
-                if isinstance(comment, dict) and MARKER in str(comment.get("body", "")):
-                    existing = comment
-                    break
+        existing = _find_existing_comment(comments_url, token)
         if existing and existing.get("id"):
             _request(
                 "PATCH",
@@ -90,6 +104,12 @@ def main() -> int:
         else:
             _request("POST", comments_url, token, {"body": body})
         print("metriccontract: PR 评论已更新")
+        return 0
+    except urllib.error.HTTPError as exc:
+        print(
+            "metriccontract: PR 评论权限不足或请求失败"
+            f"（HTTP {exc.code}，不影响检查结果）: {exc.reason}"
+        )
         return 0
     except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
         print(f"metriccontract: PR 评论失败（不影响检查结果）: {exc}")

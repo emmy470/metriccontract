@@ -13,7 +13,14 @@ from unittest import mock
 from metriccontract.checker import init_from_path
 from metriccontract.config import load_contract, write_contract_file
 from metriccontract.gui_model import GuiController
-from metriccontract.models import CheckItem, CheckReport, FieldChange, MetricDiff, Severity
+from metriccontract.models import (
+    CheckItem,
+    CheckReport,
+    FieldChange,
+    MetricDiff,
+    ScanIssue,
+    Severity,
+)
 
 from .helpers import remove_scratch, scratch_dir, write
 
@@ -550,6 +557,48 @@ class GuiUiTest(unittest.TestCase):
         for expected in (before, after, "sources [WARN]", "filters [BREAKING]"):
             self.assertIn(expected, copied)
         self.assertNotIn("…", copied)
+
+    def test_unverified_items_are_visible_in_dashboard_and_diagnostics(self) -> None:
+        app = MetricContractApp(self.window, config_path=self.demo / "metriccontract.yaml")
+        report = CheckReport(
+            items=[
+                CheckItem(metric="checked", status="pass"),
+                CheckItem(
+                    metric="ambiguous",
+                    source="sql/a.sql",
+                    status="error",
+                    message="同名指标匹配有歧义",
+                ),
+                CheckItem(
+                    metric="outside",
+                    source="sql/b.sql",
+                    status="unscanned",
+                    message="指标来源不在本次导入范围",
+                ),
+            ],
+            scan_issues=[
+                ScanIssue(source="sql/a.sql", line=2, message="SQL 解析失败", severity="error")
+            ],
+            scanned_files=1,
+        )
+        with mock.patch.object(GuiController, "check", return_value=report):
+            self._run_check(app)
+        self.assertEqual(app.dashboard_cards["pass"].cget("text"), "1")
+        self.assertEqual(app.dashboard_cards["error"].cget("text"), "1")
+        self.assertEqual(app.dashboard_cards["unscanned"].cget("text"), "1")
+        health = app.health_var.get()
+        self.assertIn("已判定项通过率 100%", health)
+        self.assertIn("1/3 已判定", health)
+        self.assertIn("未判定 2", health)
+        self.assertEqual(app.status_var.get(), "检查结束：存在未检查或无法判定的项目")
+        self.assertEqual(app.issue_title_var.get(), "扫描诊断 · 3 条")
+        diagnostics = app.issue_text.get("1.0", "end-1c")
+        for expected in (
+            "sql/a.sql:2 [ERROR] SQL 解析失败",
+            "指标 ambiguous [错误] 同名指标匹配有歧义",
+            "指标 outside [未检查] 指标来源不在本次导入范围",
+        ):
+            self.assertIn(expected, diagnostics)
 
     def test_compact_layout_keeps_both_values_and_controls_visible(self) -> None:
         self.window.tk.call("tk", "scaling", 96 / 72)

@@ -9,30 +9,214 @@ permissions:
   pull-requests: write
 
 jobs:
-  metriccontract-action:
+  pass-drift-and-parse:
     runs-on: ubuntu-latest
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+      SAME_REPO_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - uses: actions/checkout@v4
-      - uses: ./action
+
+      - name: Pass scenario
+        id: pass
+        uses: ./action
         with:
           config: examples/demo-warehouse/metriccontract.yaml
           comment: true
           fail_on: breaking
 
-  metriccontract-action-changed:
-    if: github.event_name == 'pull_request'
+      - name: Assert pass scenario
+        shell: bash
+        env:
+          PASS_EXIT: ${{ steps.pass.outputs.exit-code }}
+          PASS_REPORT: ${{ steps.pass.outputs.report-path }}
+        run: |
+          set -euo pipefail
+          test "$PASS_EXIT" = "0"
+          test -s "$PASS_REPORT"
+          grep -q "<!-- metriccontract-report -->" "$PASS_REPORT"
+          grep -q "通过 4" "$PASS_REPORT"
+          grep -q "未发现口径漂移" "$PASS_REPORT"
+          grep -q "未发现口径漂移" "$GITHUB_STEP_SUMMARY"
+          if [ "$SAME_REPO_PR" = "true" ]; then
+            gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" \
+              --slurp --jq '[.[][] | select(.body | contains("<!-- metriccontract-report -->"))]' \
+              > "$RUNNER_TEMP/comments.json"
+            jq -e 'length == 1 and (.[0].body | contains("未发现口径漂移"))' \
+              "$RUNNER_TEMP/comments.json"
+          fi
+
+      - name: Prepare drift scenario
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/drift-scenario"
+          cp -R examples/demo-warehouse "$RUNNER_TEMP/drift-scenario"
+          cp "$RUNNER_TEMP/drift-scenario/drift/ads_gmv_daily.sql" \
+            "$RUNNER_TEMP/drift-scenario/sql/ads_gmv_daily.sql"
+
+      - name: Drift scenario
+        id: drift
+        continue-on-error: true
+        uses: ./action
+        with:
+          config: ${{ runner.temp }}/drift-scenario/metriccontract.yaml
+          comment: true
+          fail_on: breaking
+
+      - name: Assert drift scenario and comment update
+        shell: bash
+        env:
+          DRIFT_OUTCOME: ${{ steps.drift.outcome }}
+          DRIFT_EXIT: ${{ steps.drift.outputs.exit-code }}
+          DRIFT_REPORT: ${{ steps.drift.outputs.report-path }}
+        run: |
+          set -euo pipefail
+          test "$DRIFT_OUTCOME" = "failure"
+          test "$DRIFT_EXIT" = "1"
+          test -s "$DRIFT_REPORT"
+          grep -q "gmv_daily" "$DRIFT_REPORT"
+          grep -q "BREAKING" "$DRIFT_REPORT"
+          ! grep -q "未发现口径漂移" "$DRIFT_REPORT"
+          grep -q "gmv_daily" "$GITHUB_STEP_SUMMARY"
+          grep -q "BREAKING" "$GITHUB_STEP_SUMMARY"
+          if [ "$SAME_REPO_PR" = "true" ]; then
+            gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" \
+              --slurp --jq '[.[][] | select(.body | contains("<!-- metriccontract-report -->"))]' \
+              > "$RUNNER_TEMP/comments.json"
+            jq -e 'length == 1 and (.[0].body | contains("gmv_daily"))
+              and (.[0].body | contains("BREAKING"))
+              and ((.[0].body | contains("未发现口径漂移")) | not)' "$RUNNER_TEMP/comments.json"
+          fi
+
+      - name: Prepare parse-error scenario
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/parse-error-scenario"
+          cp -R examples/demo-warehouse "$RUNNER_TEMP/parse-error-scenario"
+          printf 'SELECT COUNT( FROM ;\n' \
+            > "$RUNNER_TEMP/parse-error-scenario/sql/ads_gmv_daily.sql"
+
+      - name: Parse-error scenario
+        id: parse_error
+        continue-on-error: true
+        uses: ./action
+        with:
+          config: ${{ runner.temp }}/parse-error-scenario/metriccontract.yaml
+          comment: true
+          fail_on: never
+
+      - name: Assert parse-error scenario and comment update
+        shell: bash
+        env:
+          PARSE_OUTCOME: ${{ steps.parse_error.outcome }}
+          PARSE_EXIT: ${{ steps.parse_error.outputs.exit-code }}
+          PARSE_REPORT: ${{ steps.parse_error.outputs.report-path }}
+        run: |
+          set -euo pipefail
+          test "$PARSE_OUTCOME" = "failure"
+          test "$PARSE_EXIT" = "2"
+          test -s "$PARSE_REPORT"
+          grep -q "检查不完整" "$PARSE_REPORT"
+          grep -q "ERROR" "$PARSE_REPORT"
+          ! grep -q "未发现口径漂移" "$PARSE_REPORT"
+          grep -q "检查不完整" "$GITHUB_STEP_SUMMARY"
+          if [ "$SAME_REPO_PR" = "true" ]; then
+            gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" \
+              --slurp --jq '[.[][] | select(.body | contains("<!-- metriccontract-report -->"))]' \
+              > "$RUNNER_TEMP/comments.json"
+            jq -e 'length == 1 and (.[0].body | contains("检查不完整"))
+              and ((.[0].body | contains("未发现口径漂移")) | not)' "$RUNNER_TEMP/comments.json"
+          fi
+
+  incremental-and-thresholds:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: ./action
+
+      - name: Prepare warn scenario
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/warn-scenario"
+          cp -R examples/demo-warehouse "$RUNNER_TEMP/warn-scenario"
+          sed -i "s/SUM(paid_amount) AS gmv_daily/SUM(order_amount) AS gmv_daily/" \
+            "$RUNNER_TEMP/warn-scenario/sql/ads_gmv_daily.sql"
+
+      - name: Warn drift passes breaking gate
+        id: warn_breaking
+        uses: ./action
+        with:
+          config: ${{ runner.temp }}/warn-scenario/metriccontract.yaml
+          comment: false
+          fail_on: breaking
+
+      - name: Assert breaking gate ignores warn drift
+        shell: bash
+        env:
+          WARN_EXIT: ${{ steps.warn_breaking.outputs.exit-code }}
+          WARN_REPORT: ${{ steps.warn_breaking.outputs.report-path }}
+        run: |
+          set -euo pipefail
+          test "$WARN_EXIT" = "0"
+          grep -q "expression" "$WARN_REPORT"
+          grep -q "WARN" "$WARN_REPORT"
+
+      - name: Warn drift blocks warn gate
+        id: warn_warn
+        continue-on-error: true
+        uses: ./action
+        with:
+          config: ${{ runner.temp }}/warn-scenario/metriccontract.yaml
+          comment: false
+          fail_on: warn
+
+      - name: Assert warn gate blocks warn drift
+        shell: bash
+        env:
+          WARN_OUTCOME: ${{ steps.warn_warn.outcome }}
+          WARN_EXIT: ${{ steps.warn_warn.outputs.exit-code }}
+          WARN_REPORT: ${{ steps.warn_warn.outputs.report-path }}
+        run: |
+          set -euo pipefail
+          test "$WARN_OUTCOME" = "failure"
+          test "$WARN_EXIT" = "1"
+          grep -q "expression" "$WARN_REPORT"
+
+      - name: Prepare changed-SQL scenario
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "BASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          cp examples/demo-warehouse/drift/ads_gmv_daily.sql \
+            examples/demo-warehouse/sql/ads_gmv_daily.sql
+
+      - name: Changed-SQL drift
+        id: changed
+        continue-on-error: true
+        uses: ./action
         with:
           config: examples/demo-warehouse/metriccontract.yaml
           comment: false
           fail_on: breaking
           changed: true
-          base_ref: ${{ github.event.pull_request.base.sha }}
+          base_ref: ${{ env.BASE_SHA }}
+
+      - name: Restore demo SQL and assert changed-SQL drift
+        shell: bash
+        env:
+          CHANGED_OUTCOME: ${{ steps.changed.outcome }}
+          CHANGED_EXIT: ${{ steps.changed.outputs.exit-code }}
+          CHANGED_REPORT: ${{ steps.changed.outputs.report-path }}
+        run: |
+          set -euo pipefail
+          git checkout -- examples/demo-warehouse/sql/ads_gmv_daily.sql
+          test "$CHANGED_OUTCOME" = "failure"
+          test "$CHANGED_EXIT" = "1"
+          grep -q "gmv_daily" "$CHANGED_REPORT"
+          grep -q "BREAKING" "$CHANGED_REPORT"
+          ! grep -q "aov_daily" "$CHANGED_REPORT"
+
       - name: Missing base_ref is rejected
         id: missing_base_ref
         continue-on-error: true
@@ -42,6 +226,7 @@ jobs:
           comment: false
           fail_on: breaking
           changed: true
+
       - name: Assert incremental input guard
         if: always()
         shell: bash
@@ -53,3 +238,82 @@ jobs:
             exit 1
           fi
           echo "PASS: changed=true without base_ref was rejected."
+
+  read-only-comment-token:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check passes even when comment token is read-only
+        id: read_only
+        uses: ./action
+        with:
+          config: examples/demo-warehouse/metriccontract.yaml
+          comment: true
+          fail_on: breaking
+
+      - name: Assert check result is preserved
+        shell: bash
+        env:
+          READ_ONLY_OUTCOME: ${{ steps.read_only.outcome }}
+          READ_ONLY_EXIT: ${{ steps.read_only.outputs.exit-code }}
+          READ_ONLY_REPORT: ${{ steps.read_only.outputs.report-path }}
+        run: |
+          set -euo pipefail
+          test "$READ_ONLY_OUTCOME" = "success"
+          test "$READ_ONLY_EXIT" = "0"
+          grep -q "未发现口径漂移" "$READ_ONLY_REPORT"
+
+  unscanned-and-cli-failure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Narrow path reports unscanned metrics
+        id: partial
+        uses: ./action
+        with:
+          config: examples/demo-warehouse/metriccontract.yaml
+          path: examples/demo-warehouse/sql/ads_aov_daily.sql
+          comment: false
+          fail_on: breaking
+
+      - name: Assert unscanned metrics remain visible
+        shell: bash
+        env:
+          PARTIAL_EXIT: ${{ steps.partial.outputs.exit-code }}
+          PARTIAL_REPORT: ${{ steps.partial.outputs.report-path }}
+        run: |
+          set -euo pipefail
+          test "$PARTIAL_EXIT" = "0"
+          grep -q "未检查 3" "$PARTIAL_REPORT"
+          grep -q "检查不完整" "$PARTIAL_REPORT"
+          grep -q "指标来源不在本次导入范围" "$PARTIAL_REPORT"
+          ! grep -q "未发现口径漂移" "$PARTIAL_REPORT"
+
+      - name: Missing CLI report falls back to failure summary
+        id: missing_config
+        continue-on-error: true
+        uses: ./action
+        with:
+          config: examples/demo-warehouse/does-not-exist.yaml
+          comment: false
+          fail_on: breaking
+
+      - name: Assert CLI failure fallback
+        shell: bash
+        env:
+          MISSING_OUTCOME: ${{ steps.missing_config.outcome }}
+          MISSING_EXIT: ${{ steps.missing_config.outputs.exit-code }}
+          MISSING_REPORT: ${{ steps.missing_config.outputs.report-path }}
+        run: |
+          set -euo pipefail
+          test "$MISSING_OUTCOME" = "failure"
+          test "$MISSING_EXIT" = "2"
+          test -s "$MISSING_REPORT"
+          grep -q "<!-- metriccontract-report -->" "$MISSING_REPORT"
+          grep -q "检查未能完成" "$MISSING_REPORT"
+          grep -q "文件不存在" "$MISSING_REPORT"
+          grep -q "检查未能完成" "$GITHUB_STEP_SUMMARY"

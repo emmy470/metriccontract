@@ -13,7 +13,7 @@ from .errors import ConfigError, StaleCheckError
 from .extract.scanner import ScanResult
 from .gui_dashboard import SEVERITY_LABELS, STATUS_LABELS
 from .models import CheckItem, CheckReport
-from .report.common import format_value
+from .report.common import format_value, metric_status_rows
 
 
 @dataclass(frozen=True)
@@ -53,16 +53,16 @@ def format_metric_diff(item: CheckItem) -> str:
 
 def build_metric_rows(report: CheckReport) -> list[MetricRow]:
     rows: list[MetricRow] = []
-    for item in report.items:
-        diff = item.diff
-        severity = diff.max_severity.value if diff is not None and diff.changes else "—"
+    status_rows = metric_status_rows(report)
+    for item, status_row in zip(report.items, status_rows, strict=True):
+        severity = status_row["severity"]
         rows.append(
             MetricRow(
                 metric=item.metric,
                 status=item.status,
                 status_label=STATUS_LABELS.get(item.status, item.status),
-                severity=SEVERITY_LABELS.get(severity, severity),
-                change_count=len(diff.changes) if diff is not None else 0,
+                severity=SEVERITY_LABELS.get(severity.lower(), severity),
+                change_count=status_row["change_count"],
                 source=item.source or "",
                 message=item.message or "",
                 can_accept=item_can_accept(item),

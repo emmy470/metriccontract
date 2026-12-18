@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: emmy470/metriccontract/action@v0.8.0
+      - uses: emmy470/metriccontract/action@v0.9.0
         with:
           config: metriccontract.yaml
           comment: true
@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: emmy470/metriccontract/action@v0.8.0
+      - uses: emmy470/metriccontract/action@v0.9.0
         with:
           config: metriccontract.yaml
           changed: true
@@ -63,8 +63,11 @@ jobs:
 
 | 输出 | 说明 |
 |---|---|
-| `exit-code` | `metriccontract check` 的退出码 |
+| `exit-code` | `metriccontract check` 捕获的 `0` / `1` / `2` |
 | `report-path` | Markdown 报告路径 |
+
+检查结果始终由最终门禁按 `exit-code` 判定：`0` 通过、`1` 达到 `fail_on` 阈值、
+`2` 为契约/输入/解析错误或无法唯一判定；`2` 不受 `fail_on: never` 影响。
 
 ## 评论行为
 
@@ -78,12 +81,22 @@ Action 会查找当前 PR 中带 marker 的评论：
 
 - 找到则 `PATCH` 更新；
 - 未找到则 `POST` 新建；
-- 网络失败不会覆盖检查结果，只输出警告；
+- 查找已有评论支持分页，最多扫描最近 10 页（每页 100 条）；
+- 报告缺失或为空、网络失败、HTTP 403/404 权限不足均不会覆盖检查结果，只输出警告；
 - 连续 push 不会堆叠多条评论。
+
+## 失败报告与 Step Summary
+
+Action 会始终把 Markdown 报告追加到 `GITHUB_STEP_SUMMARY`。若 CLI 在生成
+Markdown 前失败（例如契约文件缺失或 YAML 语法错误），Action 会生成包含退出码
+和错误日志的失败报告，再执行评论与最终门禁。评论步骤使用 `continue-on-error`，
+不会改变检查退出码。
+
+公开接口与兼容性边界见 [public-interface.md](public-interface.md)。
 
 ## 安全注意
 
-1. 拉取请求来自 fork 时，默认 `GITHUB_TOKEN` 可能没有写评论权限；此时建议 `comment: false`，只保留 Step Summary。
+1. 拉取请求来自 fork 时，默认 `GITHUB_TOKEN` 可能没有写评论权限；建议 `comment: false` 只保留 Step Summary。即使保持 `comment: true`，权限失败也不会覆盖检查结果。
 2. 核心检查不执行 SQL、不连库、不读取密钥。
 3. 不要把真实数据或连接串写入 `examples/`。
 4. `changed: true` 且缺少 `base_ref` 会直接失败；这是故意的安全保护。

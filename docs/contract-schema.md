@@ -3,6 +3,8 @@
 版本：`version: 1`
 默认文件名：`metriccontract.yaml`
 
+对外公开字段与兼容性承诺见 [公开接口与兼容性（v0.9.0 / version 1）](public-interface.md)。
+
 ## 顶层字段
 
 | 字段 | 类型 | 必填 | 说明 |

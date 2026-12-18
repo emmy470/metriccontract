@@ -102,28 +102,28 @@ pipx install "git+https://github.com/emmy470/metriccontract.git"
 
 ### Standalone desktop app (no Python required)
 
-Download the application for your architecture from the [v0.8.0 release](https://github.com/emmy470/metriccontract/releases/tag/v0.8.0):
+Download the application for your architecture from the [v0.9.0 release](https://github.com/emmy470/metriccontract/releases/tag/v0.9.0):
 
 | Platform | Download | Usage |
 |---|---|---|
-| Windows x64 | [GUI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v0.8.0/metriccontract-0.8.0-windows-x86_64-gui.exe) | Opens without a console window |
-| Windows x64 | [CLI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v0.8.0/metriccontract-0.8.0-windows-x86_64.exe) | Runs in PowerShell/CMD; suitable for scripts and CI |
-| Linux x86_64 | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v0.8.0/metriccontract-0.8.0-linux-x86_64-gui.tar.gz) | A single executable after extraction; requires a graphical session |
+| Windows x64 | [GUI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v0.9.0/metriccontract-0.9.0-windows-x86_64-gui.exe) | Opens without a console window |
+| Windows x64 | [CLI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v0.9.0/metriccontract-0.9.0-windows-x86_64.exe) | Runs in PowerShell/CMD; suitable for scripts and CI |
+| Linux x86_64 | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v0.9.0/metriccontract-0.9.0-linux-x86_64-gui.tar.gz) | A single executable after extraction; requires a graphical session |
 
-Before running, download the [SHA-256 manifest](https://github.com/emmy470/metriccontract/releases/download/v0.8.0/SHA256SUMS.txt) from the release page. Windows binaries are unsigned. If SmartScreen reports an unknown publisher, verify the file hash before running it.
+Before running, download the [SHA-256 manifest](https://github.com/emmy470/metriccontract/releases/download/v0.9.0/SHA256SUMS.txt) from the release page. Windows binaries are unsigned. If SmartScreen reports an unknown publisher, verify the file hash before running it.
 
 ```powershell
-Get-FileHash -Path .\metriccontract-0.8.0-windows-x86_64*.exe -Algorithm SHA256
-.\metriccontract-0.8.0-windows-x86_64.exe --version
-.\metriccontract-0.8.0-windows-x86_64.exe check --config metriccontract.yaml
+Get-FileHash -Path .\metriccontract-0.9.0-windows-x86_64*.exe -Algorithm SHA256
+.\metriccontract-0.9.0-windows-x86_64.exe --version
+.\metriccontract-0.9.0-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
 Linux requires a graphical session, glibc, and system graphics libraries. If Chinese fonts are missing, install `fonts-noto-cjk`. After downloading the archive and manifest into the same directory, run:
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS.txt
-tar -xzf metriccontract-0.8.0-linux-x86_64-gui.tar.gz
-./metriccontract-0.8.0-linux-x86_64-gui
+tar -xzf metriccontract-0.9.0-linux-x86_64-gui.tar.gz
+./metriccontract-0.9.0-linux-x86_64-gui
 ```
 
 To launch it from the application menu, save the following as `~/.local/share/applications/metriccontract.desktop`. Set `Exec` to the absolute path of the extracted executable; `Terminal=false` prevents a terminal window from opening.
@@ -132,7 +132,7 @@ To launch it from the application menu, save the following as `~/.local/share/ap
 [Desktop Entry]
 Type=Application
 Name=MetricContract
-Exec=/home/yourname/.local/bin/metriccontract-0.8.0-linux-x86_64-gui
+Exec=/home/yourname/.local/bin/metriccontract-0.9.0-linux-x86_64-gui
 Terminal=false
 Categories=Development;
 ```
@@ -423,7 +423,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: emmy470/metriccontract/action@v0.8.0
+      - uses: emmy470/metriccontract/action@v0.9.0
         with:
           config: metriccontract.yaml
           comment: true
@@ -437,7 +437,7 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-  - uses: emmy470/metriccontract/action@v0.8.0
+  - uses: emmy470/metriccontract/action@v0.9.0
     with:
       changed: true
       base_ref: ${{ github.event.pull_request.base.sha }}
@@ -542,7 +542,7 @@ dbt tests validate data quality; `metriccontract` verifies whether the metric de
 - **v0.7.0**: SQL Server, MySQL, PostgreSQL, Oracle, and partial PL/SQL support; selectable dialect when generating a desktop contract.
 - **v0.7.1**: Fixed CTE tracking and some date-grain detection for CREATE TABLE, CREATE VIEW, and INSERT queries; scan errors now block contract generation or overwrite.
 - **v0.8.0**: Detect drift in regular grouping, same-named columns across tables, subquery deduplication and row limiting, and named windows; support field-by-field read-only migration previews.
-- **v0.9.0 (planned)**: Freeze the public boundaries for exit codes, JSON, the Action, and contracts; align CLI / GUI / HTML results; and complete legacy-contract compatibility and release verification.
+- **v0.9.0**: Stable-boundary release. Freezes CLI exit codes, JSON v1, Markdown/HTML structure, Action inputs/outputs, and contract v1; aligns full field values and diagnostics across CLI / GUI / HTML, verifies legacy v0.7.1 / v0.8.0 contracts, and completes release verification.
 - **Next**: SARIF / JUnit, GitLab CI / pre-commit.
 - **v1.0 candidate**: CSV/Parquet export and repository metric comparison, connecting "SQL definitions" with "result definitions".
 
@@ -555,6 +555,7 @@ dbt tests validate data quality; `metriccontract` verifies whether the metric de
 - Changelog: [CHANGELOG.md](CHANGELOG.md)
 - Dialect notes: [docs/dialect-notes.md](docs/dialect-notes.md)
 - Contract schema: [docs/contract-schema.md](docs/contract-schema.md)
+- Public interface: [docs/public-interface.md](docs/public-interface.md)
 - Action documentation: [docs/github-action.md](docs/github-action.md)
 
 ## Author and acknowledgements

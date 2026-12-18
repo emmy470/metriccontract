@@ -90,19 +90,34 @@ runs:
           --fail-on "$INPUT_FAIL_ON" \
           "${EXTRA[@]}" > metriccontract-report.md 2> metriccontract-error.log
         code=$?
+        if [ ! -s metriccontract-report.md ]; then
+          {
+            echo "<!-- metriccontract-report -->"
+            echo "## metriccontract — 指标口径检查"
+            echo ""
+            echo "**检查未能完成**（退出码 \`$code\`）。"
+            echo ""
+            if [ -s metriccontract-error.log ]; then
+              echo "错误详情："
+              echo ""
+              sed 's/\r$//' metriccontract-error.log | sed 's/^/    /'
+            else
+              echo "未生成检查报告，请核对契约路径、输入参数和运行日志。"
+            fi
+          } > metriccontract-report.md
+        fi
         echo "exit_code=$code" >> "$GITHUB_OUTPUT"
         echo "report_path=metriccontract-report.md" >> "$GITHUB_OUTPUT"
         cat metriccontract-report.md
         if [ -s metriccontract-error.log ]; then
           cat metriccontract-error.log >&2
         fi
-        if [ -s metriccontract-report.md ]; then
-          cat metriccontract-report.md >> "$GITHUB_STEP_SUMMARY"
-        fi
+        cat metriccontract-report.md >> "$GITHUB_STEP_SUMMARY"
         exit 0
 
     - name: Comment on pull request
-      if: ${{ inputs.comment == 'true' }}
+      if: ${{ always() && inputs.comment == 'true' && steps.check.outputs.report_path != '' }}
+      continue-on-error: true
       shell: bash
       env:
         GITHUB_TOKEN: ${{ github.token }}
@@ -111,6 +126,14 @@ runs:
         python -m metriccontract.integrations.github_comment
 
     - name: Enforce metriccontract result
+      if: ${{ always() }}
       shell: bash
+      env:
+        CHECK_EXIT_CODE: ${{ steps.check.outputs.exit_code }}
       run: |
-        exit "${{ steps.check.outputs.exit_code }}"
+        code="${CHECK_EXIT_CODE:-2}"
+        if ! [[ "$code" =~ ^[012]$ ]]; then
+          echo "::error title=metriccontract result::Unexpected exit code: $code"
+          code=2
+        fi
+        exit "$code"

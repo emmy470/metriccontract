@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import unittest
+import urllib.error
 from unittest import mock
 
 from metriccontract.integrations import github_comment
@@ -112,6 +113,61 @@ class GithubCommentMainTest(unittest.TestCase):
             ),
         ):
             self.assertEqual(github_comment.main(), 0)
+
+    def test_http_permission_failure_is_non_fatal(self) -> None:
+        error = urllib.error.HTTPError(
+            "https://api.github.com",
+            403,
+            "Resource not accessible by integration",
+            {},
+            None,
+        )
+        with (
+            mock.patch.dict(os.environ, self.env, clear=True),
+            mock.patch(
+                "metriccontract.integrations.github_comment._request",
+                side_effect=error,
+            ),
+            mock.patch("builtins.print") as printed,
+        ):
+            self.assertEqual(github_comment.main(), 0)
+        self.assertIn("HTTP 403", printed.call_args.args[0])
+
+    def test_missing_report_is_non_fatal_and_skips_api(self) -> None:
+        env = {**self.env, "METRICCONTRACT_REPORT": str(self.root / "missing.md")}
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch("metriccontract.integrations.github_comment._request") as request,
+        ):
+            self.assertEqual(github_comment.main(), 0)
+        request.assert_not_called()
+
+    def test_empty_report_skips_api(self) -> None:
+        self.report.write_text("  \n", encoding="utf-8")
+        with (
+            mock.patch.dict(os.environ, self.env, clear=True),
+            mock.patch("metriccontract.integrations.github_comment._request") as request,
+        ):
+            self.assertEqual(github_comment.main(), 0)
+        request.assert_not_called()
+
+    def test_existing_comment_on_later_page_is_updated(self) -> None:
+        first_page = [{"id": index, "body": "unrelated"} for index in range(1, 101)]
+        second_page = [{"id": 101, "body": f"{github_comment.MARKER}\nold"}]
+        with (
+            mock.patch.dict(os.environ, self.env, clear=True),
+            mock.patch(
+                "metriccontract.integrations.github_comment._request",
+                side_effect=[first_page, second_page, {"id": 101}],
+            ) as request,
+        ):
+            self.assertEqual(github_comment.main(), 0)
+        get_urls = [call.args[1] for call in request.call_args_list[:2]]
+        self.assertIn("page=1", get_urls[0])
+        self.assertIn("page=2", get_urls[1])
+        patch_call = request.call_args_list[-1]
+        self.assertEqual(patch_call.args[0], "PATCH")
+        self.assertIn("/issues/comments/101", patch_call.args[1])
 
 
 if __name__ == "__main__":

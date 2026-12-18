@@ -2,6 +2,45 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.9.0] - 2026-12-18
+
+### Changed
+
+- Freeze the public v1 boundaries for CLI exit codes, JSON reports, Markdown/HTML
+  output structure, Action inputs/outputs, and `metriccontract.yaml` contracts.
+  Documented in [docs/public-interface.md](docs/public-interface.md) and covered
+  by snapshot and exit-code tests.
+- Align CLI, GUI, Markdown, HTML, and JSON on the six metric statuses, Chinese
+  status labels, upper-case change severity labels, full field values, scan
+  diagnostics, excluded metrics, and incomplete-check notices. Markdown now
+  includes the complete metric status table, and HTML always shows all six
+  status cards.
+- Show unverified metrics (`error` / `unscanned`) and checked totals in the
+  desktop health summary and diagnostics panel. Dashboard error counts now
+  include both metric errors and error-level scan issues.
+
+### Fixed
+
+- Keep full field values in reports: renderers no longer shorten field values
+  at 100 characters, matching the desktop detail view.
+- Prevent a missing or empty report from crashing the PR comment step, paginate
+  existing-comment discovery, and keep HTTP permission failures non-fatal so
+  comment errors never override the check exit code.
+- Make the Action emit a readable failure report and Step Summary when the CLI
+  fails before producing Markdown, and always enforce the captured `0` / `1` /
+  `2` check result even if the comment step fails.
+
+### Verified
+
+- Added Action self-tests and unit coverage for pass, breaking drift, parse
+  error (exit `2` even with `fail_on: never`), `warn` threshold behavior,
+  incremental `changed` + `base_ref`, missing `base_ref`, unscanned metrics,
+  CLI failure fallback reports, comment update deduplication, and read-only
+  comment tokens.
+- Added synthetic contracts produced by v0.7.1 and v0.8.0 wheels to verify
+  readability, read-only preview, backup/restore, and refusal to write ambiguous
+  matches. No SQL dialect or major feature was added in this release.
+
 ## [0.8.0] - 2026-12-11
 
 - Preview pending baseline updates by field with `accept --dry-run --format json`.
