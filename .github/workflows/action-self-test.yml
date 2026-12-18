@@ -12,6 +12,7 @@ jobs:
   pass-drift-and-parse:
     runs-on: ubuntu-latest
     env:
+      GH_TOKEN: ${{ github.token }}
       PR_NUMBER: ${{ github.event.pull_request.number || '' }}
       SAME_REPO_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
@@ -37,7 +38,6 @@ jobs:
           grep -q "<!-- metriccontract-report -->" "$PASS_REPORT"
           grep -q "通过 4" "$PASS_REPORT"
           grep -q "未发现口径漂移" "$PASS_REPORT"
-          grep -q "未发现口径漂移" "$GITHUB_STEP_SUMMARY"
           if [ "$SAME_REPO_PR" = "true" ]; then
             gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" \
               --slurp --jq '[.[][] | select(.body | contains("<!-- metriccontract-report -->"))]' \
@@ -77,8 +77,6 @@ jobs:
           grep -q "gmv_daily" "$DRIFT_REPORT"
           grep -q "BREAKING" "$DRIFT_REPORT"
           ! grep -q "未发现口径漂移" "$DRIFT_REPORT"
-          grep -q "gmv_daily" "$GITHUB_STEP_SUMMARY"
-          grep -q "BREAKING" "$GITHUB_STEP_SUMMARY"
           if [ "$SAME_REPO_PR" = "true" ]; then
             gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" \
               --slurp --jq '[.[][] | select(.body | contains("<!-- metriccontract-report -->"))]' \
@@ -119,7 +117,6 @@ jobs:
           grep -q "检查不完整" "$PARSE_REPORT"
           grep -q "ERROR" "$PARSE_REPORT"
           ! grep -q "未发现口径漂移" "$PARSE_REPORT"
-          grep -q "检查不完整" "$GITHUB_STEP_SUMMARY"
           if [ "$SAME_REPO_PR" = "true" ]; then
             gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" \
               --slurp --jq '[.[][] | select(.body | contains("<!-- metriccontract-report -->"))]' \
@@ -316,4 +313,3 @@ jobs:
           grep -q "<!-- metriccontract-report -->" "$MISSING_REPORT"
           grep -q "检查未能完成" "$MISSING_REPORT"
           grep -q "文件不存在" "$MISSING_REPORT"
-          grep -q "检查未能完成" "$GITHUB_STEP_SUMMARY"

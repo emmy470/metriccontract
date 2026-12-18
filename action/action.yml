@@ -113,6 +113,7 @@ runs:
           cat metriccontract-error.log >&2
         fi
         cat metriccontract-report.md >> "$GITHUB_STEP_SUMMARY"
+        test -s "$GITHUB_STEP_SUMMARY"
         exit 0
 
     - name: Comment on pull request
