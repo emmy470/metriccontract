@@ -39,11 +39,12 @@ jobs:
           grep -q "通过 4" "$PASS_REPORT"
           grep -q "未发现口径漂移" "$PASS_REPORT"
           if [ "$SAME_REPO_PR" = "true" ]; then
-            gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" \
-              --slurp --jq '[.[][] | select(.body | contains("<!-- metriccontract-report -->"))]' \
+            gh api --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" \
               > "$RUNNER_TEMP/comments.json"
-            jq -e 'length == 1 and (.[0].body | contains("未发现口径漂移"))' \
-              "$RUNNER_TEMP/comments.json"
+            jq -e '[.[][] | select(.body | contains("<!-- metriccontract-report -->"))] as $m
+              | ($m | length) == 1
+                and ($m[0].body | contains("未发现口径漂移"))' "$RUNNER_TEMP/comments.json"
           fi
 
       - name: Prepare drift scenario
@@ -78,12 +79,14 @@ jobs:
           grep -q "BREAKING" "$DRIFT_REPORT"
           ! grep -q "未发现口径漂移" "$DRIFT_REPORT"
           if [ "$SAME_REPO_PR" = "true" ]; then
-            gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" \
-              --slurp --jq '[.[][] | select(.body | contains("<!-- metriccontract-report -->"))]' \
+            gh api --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" \
               > "$RUNNER_TEMP/comments.json"
-            jq -e 'length == 1 and (.[0].body | contains("gmv_daily"))
-              and (.[0].body | contains("BREAKING"))
-              and ((.[0].body | contains("未发现口径漂移")) | not)' "$RUNNER_TEMP/comments.json"
+            jq -e '[.[][] | select(.body | contains("<!-- metriccontract-report -->"))] as $m
+              | ($m | length) == 1
+                and ($m[0].body | contains("gmv_daily"))
+                and ($m[0].body | contains("BREAKING"))
+                and (($m[0].body | contains("未发现口径漂移")) | not)' "$RUNNER_TEMP/comments.json"
           fi
 
       - name: Prepare parse-error scenario
@@ -118,11 +121,13 @@ jobs:
           grep -q "ERROR" "$PARSE_REPORT"
           ! grep -q "未发现口径漂移" "$PARSE_REPORT"
           if [ "$SAME_REPO_PR" = "true" ]; then
-            gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" \
-              --slurp --jq '[.[][] | select(.body | contains("<!-- metriccontract-report -->"))]' \
+            gh api --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments?per_page=100" \
               > "$RUNNER_TEMP/comments.json"
-            jq -e 'length == 1 and (.[0].body | contains("检查不完整"))
-              and ((.[0].body | contains("未发现口径漂移")) | not)' "$RUNNER_TEMP/comments.json"
+            jq -e '[.[][] | select(.body | contains("<!-- metriccontract-report -->"))] as $m
+              | ($m | length) == 1
+                and ($m[0].body | contains("检查不完整"))
+                and (($m[0].body | contains("未发现口径漂移")) | not)' "$RUNNER_TEMP/comments.json"
           fi
 
   incremental-and-thresholds:
