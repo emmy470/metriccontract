@@ -1,0 +1,96 @@
+version: 1
+defaults:
+  dialect: postgres
+sql_paths:
+- sql/**/*.sql
+metrics:
+- name: revenue
+  description: 自动发现：sql/grouped.sql:1
+  source: sql/grouped.sql
+  tags: []
+  baseline:
+    fingerprint:
+      metric: revenue
+      model: orders
+      aggregate: sum
+      expression: SUM(amount)
+      filters: []
+      time_grain: none
+      distinct_keys: []
+      joins: []
+      extras: {}
+    recorded_at: '2026-12-11'
+    reason: init 自动生成，需人工确认
+  severity:
+    model: warn
+    aggregate: warn
+    expression: warn
+    filters: breaking
+    time_grain: breaking
+    time_column: breaking
+    distinct_keys: warn
+    joins: warn
+    currency: breaking
+    timezone: breaking
+    extras: info
+- name: joined_revenue
+  description: 自动发现：sql/joined.sql:1
+  source: sql/joined.sql
+  tags: []
+  baseline:
+    fingerprint:
+      metric: joined_revenue
+      model: orders
+      aggregate: sum
+      expression: SUM(amount)
+      filters: []
+      time_grain: none
+      distinct_keys: []
+      joins:
+      - join refunds ON o.id = r.order_id
+      extras: {}
+    recorded_at: '2026-12-11'
+    reason: init 自动生成，需人工确认
+  severity:
+    model: warn
+    aggregate: warn
+    expression: warn
+    filters: breaking
+    time_grain: breaking
+    time_column: breaking
+    distinct_keys: warn
+    joins: warn
+    currency: breaking
+    timezone: breaking
+    extras: info
+- name: running
+  description: 自动发现：sql/windowed.sql:1
+  source: sql/windowed.sql
+  tags: []
+  baseline:
+    fingerprint:
+      metric: running
+      model: orders
+      aggregate: sum
+      expression: SUM(amount) OVER region_window
+      filters: []
+      time_grain: none
+      distinct_keys: []
+      joins: []
+      extras:
+        window.1.frame: DEFAULT
+    recorded_at: '2026-12-11'
+    reason: init 自动生成，需人工确认
+  severity:
+    model: warn
+    aggregate: warn
+    expression: warn
+    filters: breaking
+    time_grain: breaking
+    time_column: breaking
+    distinct_keys: warn
+    joins: warn
+    currency: breaking
+    timezone: breaking
+    extras: info
+fail_on: warn

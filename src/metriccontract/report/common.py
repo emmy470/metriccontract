@@ -2,15 +2,48 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypedDict
 
 from ..models import CheckReport, MetricDiff, Severity
 
+STATUS_ORDER = ("pass", "drift", "new", "missing", "error", "unscanned")
+STATUS_LABELS = {
+    "pass": "通过",
+    "drift": "漂移",
+    "new": "新增",
+    "missing": "缺失",
+    "error": "错误",
+    "unscanned": "未检查",
+}
+SEVERITY_ORDER = ("breaking", "warn", "info")
+SEVERITY_LABELS = {
+    "breaking": "BREAKING",
+    "warn": "WARN",
+    "info": "INFO",
+}
 SEVERITY_LABEL = {
     Severity.BREAKING: "BREAKING",
     Severity.WARN: "WARN",
     Severity.INFO: "INFO",
 }
+
+
+class MetricStatusRow(TypedDict):
+    metric: str
+    status: str
+    status_label: str
+    severity: str
+    severity_key: str | None
+    change_count: int
+    source: str
+    message: str
+
+
+class ScanIssueRow(TypedDict):
+    source: str
+    line: int
+    severity: str
+    message: str
 
 
 def format_value(value: Any, limit: int | None = 100) -> str:
@@ -39,12 +72,53 @@ def change_rows(report: CheckReport) -> list[dict[str, str]]:
                     "source": item.source or "",
                     "field": change.field,
                     "severity": SEVERITY_LABEL.get(change.severity, change.severity.value),
-                    "before": format_value(change.before),
-                    "after": format_value(change.after),
+                    "before": format_value(change.before, limit=None),
+                    "after": format_value(change.after, limit=None),
                     "message": change.message,
                 }
             )
     return rows
+
+
+def metric_status_rows(report: CheckReport) -> list[MetricStatusRow]:
+    rows: list[MetricStatusRow] = []
+    for item in report.items:
+        diff = item.diff
+        changes = diff.changes if diff is not None else []
+        severity_key: str | None = None
+        severity = "—"
+        if diff is not None and diff.error:
+            severity_key = "breaking"
+            severity = SEVERITY_LABELS[severity_key]
+        elif changes:
+            highest = max(changes, key=lambda change: change.severity.rank)
+            severity_key = highest.severity.value
+            severity = SEVERITY_LABELS[severity_key]
+        rows.append(
+            {
+                "metric": item.metric,
+                "status": item.status,
+                "status_label": STATUS_LABELS.get(item.status, item.status),
+                "severity": severity,
+                "severity_key": severity_key,
+                "change_count": len(changes),
+                "source": item.source or "",
+                "message": item.message or "",
+            }
+        )
+    return rows
+
+
+def scan_issue_rows(report: CheckReport) -> list[ScanIssueRow]:
+    return [
+        {
+            "source": issue.source,
+            "line": issue.line,
+            "severity": issue.severity.upper(),
+            "message": issue.message,
+        }
+        for issue in report.scan_issues
+    ]
 
 
 def summary_line(report: CheckReport) -> str:

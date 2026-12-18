@@ -5,18 +5,16 @@ from __future__ import annotations
 import html
 
 from ..models import CheckReport
-from .common import change_rows, incomplete_notice, summary_line
-
-STATUS_LABELS = {
-    "pass": "通过",
-    "drift": "漂移",
-    "new": "新增",
-    "missing": "缺失",
-    "error": "错误",
-    "unscanned": "未检查",
-}
-STATUS_ORDER = ("pass", "drift", "new", "missing", "error")
-SEVERITY_ORDER = ("breaking", "warn", "info")
+from .common import (
+    SEVERITY_ORDER,
+    STATUS_LABELS,
+    STATUS_ORDER,
+    change_rows,
+    incomplete_notice,
+    metric_status_rows,
+    scan_issue_rows,
+    summary_line,
+)
 
 
 def render_html(report: CheckReport, *, title: str = "metriccontract report") -> str:
@@ -25,10 +23,12 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
     total = sum(counts.values())
     checked = report.checked_count
     pass_rate = f"{counts['pass'] / checked:.0%}" if checked else "—"
-    status_order = (*STATUS_ORDER, "unscanned") if counts.get("unscanned") else STATUS_ORDER
+    counts.setdefault("unscanned", 0)
     notice = incomplete_notice(report)
     changes = report.change_counts
     max_changes = max(changes.values(), default=0)
+    status_rows = metric_status_rows(report)
+    issues_rows = scan_issue_rows(report)
 
     cards = "".join(
         (
@@ -37,11 +37,11 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
             f"<div class='card-value'>{counts[status]}</div>"
             "</div>"
         )
-        for status in status_order
+        for status in STATUS_ORDER
     )
     status_segments = "".join(
         f"<i class='seg {status}' style='width:{(counts[status] / total * 100) if total else 0:.2f}%'></i>"
-        for status in status_order
+        for status in STATUS_ORDER
         if counts[status]
     )
     severity_rows = "".join(
@@ -58,14 +58,19 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
     metric_rows = "\n".join(
         (
             "<tr>"
-            f"<td>{html.escape(item.metric)}</td>"
-            f"<td><span class='status {item.status}'>{html.escape(STATUS_LABELS[item.status])}</span></td>"
-            f"<td>{len(item.diff.changes) if item.diff else 0}</td>"
-            f"<td>{html.escape(item.source or '')}</td>"
-            f"<td>{html.escape(item.message or '')}</td>"
+            f"<td>{html.escape(str(row['metric']))}</td>"
+            f"<td><span class='status {row['status']}'>{html.escape(str(row['status_label']))}</span></td>"
+            + (
+                f"<td><span class='sev {row['severity_key']}'>{html.escape(str(row['severity']))}</span></td>"
+                if row["severity_key"]
+                else "<td>—</td>"
+            )
+            + f"<td>{row['change_count']}</td>"
+            f"<td>{html.escape(str(row['source']))}</td>"
+            f"<td>{html.escape(str(row['message']))}</td>"
             "</tr>"
         )
-        for item in report.items
+        for row in status_rows
     )
     table_rows = "\n".join(
         "<tr>"
@@ -82,15 +87,16 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
         message = "已判定项无字段变更" if notice else "✅ 未发现字段级口径漂移"
         table_rows = f"<tr><td colspan='6'>{message}</td></tr>"
     if not metric_rows:
-        metric_rows = "<tr><td colspan='5' class='ok'>未发现已登记指标</td></tr>"
+        metric_rows = "<tr><td colspan='6' class='ok'>未发现已登记指标</td></tr>"
     issues = ""
-    if report.scan_issues:
+    if issues_rows:
         issues = (
             "<h2>扫描问题</h2><ul>"
             + "".join(
-                f"<li><code>{html.escape(issue.source)}:{issue.line}</code> "
-                f"<b>{html.escape(issue.severity)}</b> {html.escape(issue.message)}</li>"
-                for issue in report.scan_issues
+                f"<li><code>{html.escape(str(issue['source']))}:{issue['line']}</code> "
+                f"<b>{html.escape(str(issue['severity']))}</b> "
+                f"{html.escape(str(issue['message']))}</li>"
+                for issue in issues_rows
             )
             + "</ul>"
         )
@@ -109,7 +115,7 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
             color:var(--fg); background:var(--bg); max-width: 1180px; margin: 40px auto; padding: 0 20px; }}
     h1 {{ margin-bottom: 4px; }}
     .summary {{ color: var(--muted); margin-bottom: 18px; }}
-    .cards {{ display:grid; grid-template-columns:repeat(5, minmax(100px, 1fr)); gap:10px; margin:18px 0; }}
+    .cards {{ display:grid; grid-template-columns:repeat(auto-fit, minmax(90px, 1fr)); gap:10px; margin:18px 0; }}
     .card {{ border-radius:10px; padding:12px 14px; color:#fff; }}
     .card-label {{ font-size:12px; opacity:.9; }}
     .card-value {{ font-size:28px; font-weight:700; line-height:1.15; }}
@@ -157,7 +163,7 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
   {severity_rows}
   <h2>指标状态</h2>
   <table>
-    <thead><tr><th>指标</th><th>状态</th><th>变更数</th><th>SQL 来源</th><th>说明</th></tr></thead>
+    <thead><tr><th>指标</th><th>状态</th><th>最高等级</th><th>差异数</th><th>SQL 来源</th><th>说明</th></tr></thead>
     <tbody>{metric_rows}</tbody>
   </table>
   <h2>字段级差异</h2>

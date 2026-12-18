@@ -201,9 +201,11 @@ class CheckReport(BaseModel):
     fail_on: Literal["breaking", "warn", "never"] = "warn"
 
     def counts(self) -> dict[str, int]:
-        result = {"pass": 0, "drift": 0, "new": 0, "missing": 0, "error": 0}
+        result = {"pass": 0, "drift": 0, "new": 0, "missing": 0, "error": 0, "unscanned": 0}
         for item in self.items:
-            result[item.status] = result.get(item.status, 0) + 1
+            result[item.status] += 1
+        if result["unscanned"] == 0:
+            del result["unscanned"]
         return result
 
     @property

@@ -23,6 +23,7 @@ from metriccontract.models import (
     FieldChange,
     MetricDiff,
     MetricFingerprint,
+    ScanIssue,
     Severity,
 )
 
@@ -350,6 +351,21 @@ class GuiModelTest(unittest.TestCase):
         self.assertEqual(data.pass_rate, 0.5)
         self.assertEqual(data.drift_metrics, ("gmv",))
         self.assertEqual(data.error_issues, 0)
+
+    def test_dashboard_counts_metric_and_scan_errors(self) -> None:
+        report = CheckReport(
+            items=[
+                CheckItem(metric="ok", status="pass"),
+                CheckItem(metric="ambiguous", status="error", message="匹配有歧义"),
+            ],
+            scan_issues=[
+                ScanIssue(source="sql/broken.sql", line=1, message="解析失败", severity="error")
+            ],
+        )
+        data = build_dashboard(report)
+        self.assertEqual(data.status_counts["error"], 1)
+        self.assertEqual(data.checked, 1)
+        self.assertEqual(data.error_issues, 2)
 
 
 if __name__ == "__main__":

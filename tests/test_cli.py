@@ -587,6 +587,105 @@ class CliTest(unittest.TestCase):
         self.assertIn("匹配有歧义", result.stdout)
         self.assertNotIn("未发现口径漂移", result.stdout)
 
+    def test_exit_code_matrix_for_fail_on_warn_breaking_and_errors(self) -> None:
+        self._init()
+        write(self.sql, GMV_SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        warn_breaking = run_cli(["check", "--fail-on", "breaking"], cwd=self.root)
+        self.assertEqual(warn_breaking.returncode, 0, warn_breaking.stdout + warn_breaking.stderr)
+        self.assertIn("WARN", warn_breaking.stdout)
+        warn_warn = run_cli(["check", "--fail-on", "warn"], cwd=self.root)
+        self.assertEqual(warn_warn.returncode, 1, warn_warn.stdout + warn_warn.stderr)
+        warn_never = run_cli(["check", "--fail-on", "never"], cwd=self.root)
+        self.assertEqual(warn_never.returncode, 0, warn_never.stdout + warn_never.stderr)
+
+        write(
+            self.sql,
+            GMV_SQL.replace("SUM(paid_amount)", "SUM(order_amount)").replace(
+                "pay_status = 'PAID'", "pay_status = 'REFUNDED'"
+            ),
+        )
+        breaking = run_cli(["check", "--fail-on", "breaking"], cwd=self.root)
+        self.assertEqual(breaking.returncode, 1, breaking.stdout + breaking.stderr)
+        self.assertIn("BREAKING", breaking.stdout)
+        never = run_cli(["check", "--fail-on", "never"], cwd=self.root)
+        self.assertEqual(never.returncode, 0, never.stdout + never.stderr)
+
+        write(self.sql, "SELECT COUNT( FROM ;")
+        parse_error = run_cli(["check", "--format", "json", "--fail-on", "never"], cwd=self.root)
+        self.assertEqual(parse_error.returncode, 2, parse_error.stdout + parse_error.stderr)
+        payload = json.loads(parse_error.stdout)
+        self.assertTrue(payload["summary"]["has_error"])
+        self.assertEqual(payload["summary"]["items"]["error"], 1)
+
+        report = run_cli(
+            ["report", "--format", "html", "--out", "reports", "--fail-on", "never"],
+            cwd=self.root,
+        )
+        self.assertEqual(report.returncode, 2, report.stdout + report.stderr)
+        page = (self.root / "reports" / "metriccontract-report.html").read_text(encoding="utf-8")
+        self.assertIn("检查不完整", page)
+        self.assertNotIn("未发现口径漂移", page)
+
+    def test_check_json_and_accept_preview_public_field_sets(self) -> None:
+        self._init()
+        checked = run_cli(["check", "--format", "json"], cwd=self.root)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        payload = json.loads(checked.stdout)
+        self.assertEqual(
+            set(payload),
+            {"version", "summary", "config_path", "excluded_metrics", "items", "scan_issues"},
+        )
+        self.assertEqual(
+            set(payload["summary"]),
+            {
+                "items",
+                "changes",
+                "scanned_files",
+                "excluded",
+                "has_error",
+                "has_warn_or_breaking",
+            },
+        )
+        self.assertNotIn("unscanned", payload["summary"]["items"])
+
+        write(self.sql, GMV_SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        original = (self.root / "metriccontract.yaml").read_bytes()
+        preview = run_cli(
+            [
+                "accept",
+                "--dry-run",
+                "--format",
+                "json",
+                "--metric",
+                "gmv_daily",
+                "--reason",
+                "接口快照验证",
+            ],
+            cwd=self.root,
+        )
+        self.assertEqual(preview.returncode, 0, preview.stderr + preview.stdout)
+        data = json.loads(preview.stdout)
+        self.assertEqual(
+            set(data),
+            {
+                "version",
+                "config_path",
+                "written",
+                "changes",
+                "skipped_missing",
+                "skipped_out_of_scope",
+                "excluded",
+            },
+        )
+        self.assertEqual(data["version"], 1)
+        self.assertFalse(data["written"])
+        (change,) = data["changes"]
+        self.assertEqual(set(change), {"metric", "source", "line", "action", "fields"})
+        self.assertTrue(change["fields"])
+        for field in change["fields"]:
+            self.assertEqual(set(field), {"field", "before", "after"})
+        self.assertEqual((self.root / "metriccontract.yaml").read_bytes(), original)
+
 
 if __name__ == "__main__":
     unittest.main()
