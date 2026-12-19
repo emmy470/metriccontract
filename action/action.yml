@@ -90,12 +90,13 @@ runs:
           --fail-on "$INPUT_FAIL_ON" \
           "${EXTRA[@]}" > metriccontract-report.md 2> metriccontract-error.log
         code=$?
+        raw_code=$code
         if [ ! -s metriccontract-report.md ]; then
           {
             echo "<!-- metriccontract-report -->"
             echo "## metriccontract — 指标口径检查"
             echo ""
-            echo "**检查未能完成**（退出码 \`$code\`）。"
+            echo "**检查未能完成**（退出码 \`$raw_code\`）。"
             echo ""
             if [ -s metriccontract-error.log ]; then
               echo "错误详情："
@@ -105,6 +106,10 @@ runs:
               echo "未生成检查报告，请核对契约路径、输入参数和运行日志。"
             fi
           } > metriccontract-report.md
+          code=2
+        fi
+        if ! [[ "$code" =~ ^[012]$ ]]; then
+          code=2
         fi
         echo "exit_code=$code" >> "$GITHUB_OUTPUT"
         echo "report_path=metriccontract-report.md" >> "$GITHUB_OUTPUT"

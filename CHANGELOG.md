@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.9.1] - 2026-12-18
+
+### Fixed
+
+- Return exit code `2` with a readable message instead of a traceback when
+  `report`, `init`, or `accept` cannot write the output file.
+- Reject duplicate metric names in `diff` input documents instead of silently
+  overwriting earlier metrics.
+- Preserve JSON formatting when `accept`, `init`, or the desktop app writes a
+  `.json` contract back to disk.
+- Scan explicitly supplied external SQL files even when their paths contain
+  default ignored directory names such as `build` or `dist`, and accept
+  case-insensitive `.sql` extensions during directory scans.
+- Reject fractional, `NaN`, and `Infinity` rolling-window expressions instead
+  of truncating them to the wrong integer window.
+- Keep large and high-precision numeric literals stable in normalization
+  without raising `InvalidOperation` or merging distinct constants.
+- Normalize unexpected Action exit codes and pre-report crashes to `2` so the
+  public `exit-code` output stays within `0` / `1` / `2`.
+- Report a user-facing error when `--changed` cannot execute `git`.
+
 ## [0.9.0] - 2026-12-18
 
 ### Changed

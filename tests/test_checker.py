@@ -13,7 +13,7 @@ from metriccontract.checker import (
     init_from_paths,
 )
 from metriccontract.config import ContractConfig, load_contract, write_contract_file
-from metriccontract.errors import ChangeError, ScanError
+from metriccontract.errors import ChangeError, ConfigError, ScanError
 from metriccontract.extract.scanner import scan_paths
 from metriccontract.models import SEMANTIC_EXTRAS
 
@@ -440,6 +440,20 @@ metrics:
         self.assertIn("SUM(order_amount)", baseline.fingerprint.expression)
         self.assertEqual(check_contract(path).counts()["pass"], 1)
 
+    def test_accept_write_failure_raises_config_error(self) -> None:
+        path = write(self.root / "metriccontract.yaml", self._contract())
+        write(self.sql, SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        with (
+            mock.patch(
+                "metriccontract.checker.write_contract_file",
+                side_effect=OSError("磁盘已满"),
+            ),
+            self.assertRaises(ConfigError) as caught,
+        ):
+            accept_baselines(path)
+        self.assertIn("无法写入契约文件", str(caught.exception))
+        self.assertEqual(path.read_text(encoding="utf-8"), self._contract())
+
     def test_accept_adds_missing_baseline(self) -> None:
         text = """
 version: 1
@@ -568,6 +582,17 @@ metrics:
             mock.patch.dict(
                 os.environ,
                 {"GIT_CEILING_DIRECTORIES": str(self.root.parent.resolve())},
+            ),
+            self.assertRaises(ChangeError),
+        ):
+            check_contract(path, changed_only=True)
+
+    def test_changed_only_missing_git_is_config_error(self) -> None:
+        path = write(self.root / "metriccontract.yaml", self._contract())
+        with (
+            mock.patch(
+                "metriccontract.changes.subprocess.run",
+                side_effect=FileNotFoundError("git"),
             ),
             self.assertRaises(ChangeError),
         ):

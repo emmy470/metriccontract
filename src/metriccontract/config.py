@@ -249,7 +249,19 @@ def load_fingerprint_document(path: str | Path) -> list[MetricFingerprint]:
 
 
 def write_contract_file(path: str | Path, contract: ContractConfig) -> None:
-    write_contract_text(path, dump_contract(contract))
+    target = Path(path)
+    if target.suffix.lower() == ".json":
+        text = (
+            json.dumps(
+                contract.model_dump(mode="json", exclude_none=True),
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n"
+        )
+    else:
+        text = dump_contract(contract)
+    write_contract_text(target, text)
 
 
 def write_contract_text(

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from typing import Any
 
+from ..errors import DiffError
 from ..models import (
     COLUMN_SOURCES_KEY,
     GROUP_BY_KEY,
@@ -215,6 +216,11 @@ def compare_documents(
 
     base_list = list(base)
     head_list = list(head)
+    for label, items in (("基线", base_list), ("新指纹", head_list)):
+        duplicates = _duplicate_metric_names(items)
+        if duplicates:
+            rendered = "、".join(name or "<空指标名>" for name in duplicates)
+            raise DiffError(f"{label}指标名重复: {rendered}")
     base_by_name = {item.metric: item for item in base_list}
     head_by_name = {item.metric: item for item in head_list}
     result: list[MetricDiff] = []
@@ -229,6 +235,16 @@ def compare_documents(
             metric_rules = (rules_by_metric or {}).get(name) or rules
             result.append(compare_fingerprints(before, after, rules=metric_rules))
     return result
+
+
+def _duplicate_metric_names(items: list[MetricFingerprint]) -> list[str]:
+    seen: set[str] = set()
+    duplicates: set[str] = set()
+    for item in items:
+        if item.metric in seen:
+            duplicates.add(item.metric)
+        seen.add(item.metric)
+    return sorted(duplicates)
 
 
 def change_summary(diff: MetricDiff) -> dict[str, Any]:

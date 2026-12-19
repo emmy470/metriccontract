@@ -62,10 +62,16 @@ def _canonical_number(text: str) -> str:
         value = Decimal(text)
     except InvalidOperation:
         return text
-    if value == value.to_integral_value():
-        return str(value.quantize(Decimal(1)))
-    normalized = format(value.normalize(), "f")
-    return normalized.rstrip("0").rstrip(".") if "." in normalized else normalized
+    if not value.is_finite():
+        return text
+    if value != 0 and abs(value.adjusted()) > 1000:
+        return text
+    rendered = format(value, "f")
+    if "." in rendered:
+        rendered = rendered.rstrip("0").rstrip(".")
+    if rendered == "-0":
+        rendered = "0"
+    return rendered or "0"
 
 
 def _literal_value(node: exp.Expr | None) -> str | None:
@@ -530,14 +536,26 @@ def _interval_lookback(node: exp.Interval) -> str | None:
         return None
     try:
         amount = Decimal(value)
-    except InvalidOperation:
+    except (InvalidOperation, TypeError, ValueError):
         return None
-    if amount <= 0:
+    lookback = _positive_integer_lookback(amount)
+    if lookback is None:
         return None
     suffix = _lookback_suffix(node)
     if suffix is None:
         return None
-    return f"rolling_{int(amount)}{suffix}"
+    return f"rolling_{lookback}{suffix}"
+
+
+def _positive_integer_lookback(value: Decimal) -> int | None:
+    if not value.is_finite():
+        return None
+    try:
+        if value <= 0 or value != value.to_integral_value():
+            return None
+        return int(value)
+    except (InvalidOperation, OverflowError, ValueError):
+        return None
 
 
 def _lookback_window(node: exp.Expression | None, dialect: str) -> str | None:
@@ -563,7 +581,10 @@ def _lookback_window(node: exp.Expression | None, dialect: str) -> str | None:
         suffix = "m" if isinstance(node, exp.AddMonths) else _lookback_suffix(node)
         if suffix is None:
             return None
-        return f"rolling_{abs(int(value))}{suffix}"
+        lookback = _positive_integer_lookback(-value)
+        if lookback is None:
+            return None
+        return f"rolling_{lookback}{suffix}"
     if isinstance(node, exp.Interval):
         return _interval_lookback(node)
     if isinstance(node, exp.Sub) and _is_current_date(node.this):
@@ -571,8 +592,10 @@ def _lookback_window(node: exp.Expression | None, dialect: str) -> str | None:
         if isinstance(interval, exp.Interval):
             return _interval_lookback(interval)
         value = _numeric_expression_value(interval)
-        if value is not None and value > 0:
-            return f"rolling_{int(value)}d"
+        if value is not None:
+            lookback = _positive_integer_lookback(value)
+            if lookback is not None:
+                return f"rolling_{lookback}d"
     return None
 
 

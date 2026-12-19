@@ -51,6 +51,27 @@ class NormalizerTest(unittest.TestCase):
     def test_numeric_literal_forms_are_equivalent(self) -> None:
         self.assertEqual(normalize_expression("amount = 1.0"), normalize_expression("amount = 1"))
 
+    def test_large_numeric_literals_do_not_raise(self) -> None:
+        self.assertEqual(
+            normalize_expression("amount = 1000000000000000000000000000000"),
+            "amount = 1000000000000000000000000000000",
+        )
+        self.assertEqual(
+            normalize_expression("amount = 1e50"),
+            "amount = " + "1" + "0" * 50,
+        )
+        self.assertEqual(normalize_expression("amount = 1e999999"), "amount = 1e999999")
+
+    def test_high_precision_numeric_literals_are_not_rounded_together(self) -> None:
+        self.assertEqual(
+            normalize_expression("amount = 0.123456789012345678901234567890"),
+            "amount = 0.12345678901234567890123456789",
+        )
+        self.assertEqual(
+            normalize_expression("amount = 0.123456789012345678901234567891"),
+            "amount = 0.123456789012345678901234567891",
+        )
+
     def test_numeric_string_keeps_its_type_and_leading_zero(self) -> None:
         self.assertNotEqual(normalize_expression("id = '123'"), normalize_expression("id = 123"))
         self.assertNotEqual(normalize_expression("id = '001'"), normalize_expression("id = '1'"))
@@ -289,6 +310,15 @@ class NormalizerTest(unittest.TestCase):
     def test_rolling_window_rejects_non_positive_or_invalid_intervals(self) -> None:
         self.assertIsNone(infer_rolling_window(["dt >= current_date - interval 0 day"]))
         self.assertIsNone(infer_rolling_window(["dt >= current_date - interval 'oops' day"]))
+
+    def test_rolling_window_rejects_fractional_intervals(self) -> None:
+        self.assertIsNone(infer_rolling_window(["dt >= current_date - interval '1.5 days'"]))
+        self.assertIsNone(infer_rolling_window(["dt >= date_sub(current_date, 1.5)"]))
+        self.assertIsNone(infer_rolling_window(["dt >= current_date - 1.5"]))
+
+    def test_rolling_window_rejects_non_finite_intervals(self) -> None:
+        self.assertIsNone(infer_rolling_window(["dt >= current_date - interval 'NaN' day"]))
+        self.assertIsNone(infer_rolling_window(["dt >= current_date - interval 'Infinity' day"]))
 
     def test_no_rolling_window(self) -> None:
         self.assertIsNone(infer_rolling_window(["dt >= '2020-01-01'"]))

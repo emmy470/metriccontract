@@ -263,6 +263,18 @@ metrics:
         self.assertTrue(target.exists())
         self.assertEqual(load_contract(target).metrics[0].name, "gmv_daily")
 
+    def test_write_contract_file_preserves_json_format(self) -> None:
+        source = write(
+            self.root / "metriccontract.json",
+            json.dumps({"version": 1, "metrics": [{"name": "gmv_daily"}]}),
+        )
+        contract = load_contract(source)
+        write_contract_file(source, contract)
+        payload = json.loads(source.read_text(encoding="utf-8"))
+        self.assertEqual(payload["version"], 1)
+        self.assertEqual(payload["metrics"][0]["name"], "gmv_daily")
+        self.assertEqual(load_contract(source).metrics[0].name, "gmv_daily")
+
     def test_resolve_path(self) -> None:
         base = self.root / "contracts"
         self.assertEqual(resolve_path(base, "sql/a.sql"), (base / "sql/a.sql").resolve())

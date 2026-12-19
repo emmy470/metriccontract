@@ -245,7 +245,11 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
         print(dump_contract(contract))
     else:
-        write_contract_file(output, contract)
+        try:
+            write_contract_file(output, contract)
+        except OSError as exc:
+            print(f"错误: 无法写入契约文件 {output}: {exc}", file=sys.stderr)
+            return EXIT_CONFIG_ERROR
     print(
         f"已发现 {len(contract.metrics)} 个候选指标"
         + (f"，写入 {output}" if not args.dry_run else "（dry-run，未写文件）")
@@ -304,13 +308,15 @@ def _cmd_report(args: argparse.Namespace) -> int:
         print(f"错误: {exc}", file=sys.stderr)
         return EXIT_CONFIG_ERROR
     out_dir = Path(args.out)
-    out_dir.mkdir(parents=True, exist_ok=True)
     suffix = "html" if args.format == "html" else "md"
     target = out_dir / f"metriccontract-report.{suffix}"
-    if args.format == "html":
-        target.write_text(render_html(report), encoding="utf-8")
-    else:
-        target.write_text(render_markdown(report), encoding="utf-8")
+    content = render_html(report) if args.format == "html" else render_markdown(report)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    except OSError as exc:
+        print(f"错误: 无法写入报告 {target}: {exc}", file=sys.stderr)
+        return EXIT_CONFIG_ERROR
     print(f"报告已写入 {target}")
     return _report_exit_code(report, args.fail_on)
 

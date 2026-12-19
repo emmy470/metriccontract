@@ -774,7 +774,10 @@ def accept_baselines(
 
     written = bool(updated or added) and not dry_run
     if written:
-        write_contract_file(config_file, contract)
+        try:
+            write_contract_file(config_file, contract)
+        except OSError as exc:
+            raise ConfigError(f"无法写入契约文件 {config_file}: {exc}") from exc
     return AcceptResult(
         config_path=str(config_file),
         updated=updated,

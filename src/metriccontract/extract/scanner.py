@@ -50,8 +50,15 @@ def _is_ignored(path: Path, root: Path) -> bool:
     try:
         relative = path.relative_to(root)
     except ValueError:
-        relative = path
+        return False
     return any(part in _IGNORED_DIRS for part in relative.parts)
+
+
+def _iter_directory_sql(directory: Path) -> Iterable[Path]:
+    for dirpath, _dirnames, filenames in os.walk(directory):
+        for filename in filenames:
+            if Path(filename).suffix.lower() == ".sql":
+                yield Path(dirpath) / filename
 
 
 def path_matches_patterns(
@@ -100,14 +107,14 @@ def expand_sql_paths(
         if not candidate.is_absolute():
             candidate = root / candidate
         if candidate.is_dir():
-            found.update(candidate.rglob("*.sql"))
+            found.update(_iter_directory_sql(candidate))
         elif candidate.is_file() and candidate.suffix.lower() == ".sql":
             found.add(candidate)
         elif any(char in raw for char in "*?[]"):
             for match in glob.glob(str(candidate), recursive=True):
                 path = Path(match)
                 if path.is_dir():
-                    found.update(path.rglob("*.sql"))
+                    found.update(_iter_directory_sql(path))
                 elif path.suffix.lower() == ".sql":
                     found.add(path)
     return sorted(

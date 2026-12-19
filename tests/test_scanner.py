@@ -93,6 +93,23 @@ class ScannerTest(unittest.TestCase):
         paths = expand_sql_paths([self.root], base_dir=self.root)
         self.assertEqual([path.name for path in paths], ["a.sql"])
 
+    def test_explicit_external_sql_is_not_filtered_by_root_ignored_dirs(self) -> None:
+        base = self.root / "base"
+        base.mkdir()
+        external = write(
+            self.root / "build" / "external.sql",
+            "SELECT SUM(x) AS s FROM t",
+        )
+        paths = expand_sql_paths([external], base_dir=base)
+        self.assertEqual(paths, [external.resolve()])
+
+    def test_directory_scan_accepts_uppercase_sql_extension(self) -> None:
+        write(self.root / "upper.SQL", "SELECT SUM(x) AS s FROM t")
+        write(self.root / "nested" / "mixed.Sql", "SELECT COUNT(*) AS c FROM t")
+        write(self.root / "lower.sql", "SELECT DISTINCT a AS d FROM t")
+        names = sorted(path.name for path in expand_sql_paths([self.root], base_dir=self.root))
+        self.assertEqual(names, ["lower.sql", "mixed.Sql", "upper.SQL"])
+
     def test_excluded_directories_are_not_scanned(self) -> None:
         write(self.root / "legacy" / "old.sql", "SELECT SUM(x) AS old FROM t")
         write(self.root / "sql" / "current.sql", "SELECT SUM(x) AS current FROM t")

@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 
 from metriccontract.diff.engine import compare_documents, compare_fingerprints
+from metriccontract.errors import DiffError
 from metriccontract.models import MetricFingerprint, Severity, SeverityRules
 
 
@@ -137,6 +138,13 @@ class DiffTest(unittest.TestCase):
         self.assertEqual([item.metric for item in diffs], ["a", "b"])
         self.assertEqual(fields(diffs[0])["time_grain"], Severity.BREAKING)
         self.assertNotIn("time_grain", fields(diffs[1]))
+
+    def test_duplicate_metric_names_are_rejected(self) -> None:
+        with self.assertRaises(DiffError) as caught:
+            compare_documents([base(metric="m"), base(metric="m")], [base(metric="m")])
+        self.assertIn("m", str(caught.exception))
+        with self.assertRaises(DiffError):
+            compare_documents([base(metric="m")], [base(metric="m"), base(metric="m")])
 
     def test_digest_changes_after_semantic_change(self) -> None:
         self.assertNotEqual(base().digest, base(time_grain="week").digest)

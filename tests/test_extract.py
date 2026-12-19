@@ -294,6 +294,21 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(fingerprint.time_grain, "month")
         self.assertEqual(fingerprint.extras["rolling_window"], "rolling_30d")
 
+    def test_fractional_rolling_window_is_not_truncated(self) -> None:
+        fractional = extract(
+            "SELECT SUM(x) AS s FROM t WHERE dt >= current_date - interval '1.5 days'",
+            dialect="postgres",
+        )[0].fingerprint
+        self.assertEqual(fractional.time_grain, "none")
+        self.assertNotIn("rolling_window", fractional.extras)
+        self.assertIn("1.5", fractional.filters[0])
+        whole = extract(
+            "SELECT SUM(x) AS s FROM t WHERE dt >= current_date - interval '1 days'",
+            dialect="postgres",
+        )[0].fingerprint
+        self.assertEqual(whole.time_grain, "rolling_1d")
+        self.assertNotEqual(fractional.digest, whole.digest)
+
     def test_cte_filters_are_propagated(self) -> None:
         candidates = extract(
             "WITH base AS ("

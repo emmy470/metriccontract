@@ -391,6 +391,33 @@ class CliTest(unittest.TestCase):
         config = (self.root / "metriccontract.yaml").read_text(encoding="utf-8")
         self.assertIn("已复核金额字段调整", config)
 
+    def test_accept_updates_json_contract_without_corrupting_format(self) -> None:
+        write(self.sql, GMV_SQL)
+        initial = run_cli(
+            ["init", "--path", "sql", "--out", "metriccontract.json"],
+            cwd=self.root,
+        )
+        self.assertEqual(initial.returncode, 0, initial.stderr + initial.stdout)
+        config_path = self.root / "metriccontract.json"
+        self.assertEqual(json.loads(config_path.read_text(encoding="utf-8"))["version"], 1)
+        write(self.sql, GMV_SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
+        accepted = run_cli(
+            [
+                "accept",
+                "--config",
+                "metriccontract.json",
+                "--reason",
+                "JSON 契约复核",
+            ],
+            cwd=self.root,
+        )
+        self.assertEqual(accepted.returncode, 0, accepted.stderr + accepted.stdout)
+        payload = json.loads(config_path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["version"], 1)
+        self.assertEqual(payload["metrics"][0]["baseline"]["reason"], "JSON 契约复核")
+        checked = run_cli(["check", "--config", "metriccontract.json"], cwd=self.root)
+        self.assertEqual(checked.returncode, 0, checked.stderr + checked.stdout)
+
     def test_accept_dry_run_does_not_write(self) -> None:
         self._init()
         write(self.sql, GMV_SQL.replace("SUM(paid_amount)", "SUM(order_amount)"))
@@ -524,6 +551,35 @@ class CliTest(unittest.TestCase):
         self.assertIn("filters", result.stdout)
         self.assertIn("BREAKING", result.stdout)
 
+    def test_diff_duplicate_metric_names_returns_two(self) -> None:
+        base = write(
+            self.root / "base.yaml",
+            "fingerprints:\n"
+            "  - metric: m\n    aggregate: sum\n    expression: sum(x)\n"
+            "  - metric: m\n    aggregate: sum\n    expression: sum(y)\n",
+        )
+        head = write(
+            self.root / "head.yaml",
+            "metric: m\naggregate: sum\nexpression: sum(x)\n",
+        )
+        result = run_cli(["diff", "--base", str(base), "--head", str(head)], cwd=self.root)
+        self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
+        self.assertIn("重复", result.stderr)
+        self.assertNotIn("Traceback", result.stderr + result.stdout)
+
+    def test_init_write_failure_returns_two_without_traceback(self) -> None:
+        write(self.sql, GMV_SQL)
+        blocked = self.root / "blocked-output"
+        blocked.mkdir()
+        result = run_cli(
+            ["init", "--path", "sql", "--out", blocked.name, "--force"],
+            cwd=self.root,
+        )
+        self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
+        self.assertIn("无法写入契约文件", result.stderr)
+        self.assertNotIn("Traceback", result.stderr + result.stdout)
+        self.assertEqual(list(self.root.glob(f".{blocked.name}.*")), [])
+
     def test_report_writes_markdown(self) -> None:
         self._init()
         result = run_cli(
@@ -546,6 +602,23 @@ class CliTest(unittest.TestCase):
         target = self.root / "reports" / "metriccontract-report.html"
         self.assertTrue(target.exists())
         self.assertIn("<!doctype html>", target.read_text(encoding="utf-8"))
+
+    def test_report_write_failure_returns_two_without_traceback(self) -> None:
+        self._init()
+        write(self.root / "occupied", "not a directory")
+        blocked_out = run_cli(["report", "--out", "occupied"], cwd=self.root)
+        self.assertEqual(blocked_out.returncode, 2, blocked_out.stderr + blocked_out.stdout)
+        self.assertIn("无法写入报告", blocked_out.stderr)
+        self.assertNotIn("Traceback", blocked_out.stderr + blocked_out.stdout)
+
+        reports = self.root / "blocked-reports"
+        (reports / "metriccontract-report.md").mkdir(parents=True)
+        blocked_target = run_cli(["report", "--out", "blocked-reports"], cwd=self.root)
+        self.assertEqual(
+            blocked_target.returncode, 2, blocked_target.stderr + blocked_target.stdout
+        )
+        self.assertIn("无法写入报告", blocked_target.stderr)
+        self.assertNotIn("Traceback", blocked_target.stderr + blocked_target.stdout)
 
     def test_check_path_override(self) -> None:
         write(
