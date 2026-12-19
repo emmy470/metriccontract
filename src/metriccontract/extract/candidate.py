@@ -15,6 +15,10 @@ from sqlglot.optimizer.scope import Scope, build_scope
 from ..models import (
     COLUMN_SOURCES_KEY,
     GROUP_BY_KEY,
+    JOIN_ORDER_KEY,
+    JOIN_REPEATS_KEY,
+    QUALIFY_KEY,
+    SELECT_DISTINCT_KEY,
     WINDOW_SPECS_KEY,
     Candidate,
     MetricFingerprint,
@@ -71,7 +75,17 @@ def _join_names(
     scope: Scope | None = None,
     bindings: ColumnBindings | None = None,
 ) -> tuple[str, ...]:
-    result: set[str] = set()
+    return tuple(_join_signatures(select, dialect, scope=scope, bindings=bindings))
+
+
+def _join_signatures(
+    select: exp.Select,
+    dialect: str,
+    *,
+    scope: Scope | None = None,
+    bindings: ColumnBindings | None = None,
+) -> list[str]:
+    result: list[str] = []
     for join in select.args.get("joins") or []:
         if not isinstance(join, exp.Join):
             continue
@@ -95,7 +109,7 @@ def _join_names(
         if isinstance(on, exp.Expression):
             if scope and bindings:
                 on = bindings.join_condition(on, scope)
-            result.add(
+            result.append(
                 f"{label} ON {normalize_expression(on, dialect=dialect, strip_qualifiers=False)}"
             )
             continue
@@ -104,10 +118,66 @@ def _join_names(
             columns = sorted(
                 identifier_name(item, dialect) for item in using if isinstance(item, exp.Expression)
             )
-            result.add(f"{label} USING ({', '.join(columns)})")
+            result.append(f"{label} USING ({', '.join(columns)})")
         else:
-            result.add(label)
-    return tuple(sorted(result))
+            result.append(label)
+    return result
+
+
+def _join_order(
+    select: exp.Select, dialect: str, *, scope: Scope, bindings: ColumnBindings
+) -> list[str] | None:
+    """Record source order only when join order can change the result rows."""
+
+    joins = [join for join in select.args.get("joins") or [] if isinstance(join, exp.Join)]
+    if not joins:
+        return None
+    sides = [str(join.args.get("side") or "").lower() for join in joins]
+    if not any(side in {"left", "right", "full"} for side in sides):
+        return None
+    ordered: list[str] = []
+    from_clause = select.args.get("from_")
+    from_node = (
+        from_clause.this if from_clause and isinstance(from_clause.this, exp.Expression) else None
+    )
+    if from_node is not None:
+        ordered.append("FROM " + _table_name(from_node, dialect))
+    ordered.extend(
+        normalize_join_text(item, dialect=dialect)
+        for item in _join_signatures(select, dialect, scope=scope, bindings=bindings)
+    )
+    return ordered
+
+
+def _join_repeats(
+    select: exp.Select, dialect: str, *, scope: Scope, bindings: ColumnBindings
+) -> dict[str, int] | None:
+    """Count identical join signatures so repeated cross joins are not collapsed."""
+
+    counts: dict[str, int] = {}
+    for signature in _join_signatures(select, dialect, scope=scope, bindings=bindings):
+        key = normalize_join_text(signature, dialect=dialect)
+        counts[key] = counts.get(key, 0) + 1
+    repeats = {key: value for key, value in sorted(counts.items()) if value > 1}
+    return repeats or None
+
+
+def _select_distinct(select: exp.Select, dialect: str) -> str:
+    distinct = select.args.get("distinct")
+    if distinct is None:
+        return ""
+    if not isinstance(distinct, exp.Distinct) or any(
+        value is not None for value in distinct.args.values()
+    ):
+        raise ValueError("暂不支持顶层 SELECT DISTINCT ON 或其他复杂去重的口径判定")
+    return "DISTINCT"
+
+
+def _qualify(select: exp.Select, dialect: str) -> str:
+    qualify = select.args.get("qualify")
+    if qualify is None or not isinstance(qualify.this, exp.Expression):
+        return ""
+    return normalize_expression(qualify.this, dialect=dialect, strip_qualifiers=True)
 
 
 def _filters(select: exp.Select, dialect: str) -> tuple[str, ...]:
@@ -209,6 +279,61 @@ def _collect_scope_context(
     return _ScopeContext(
         frozenset(filters), frozenset(joins), frozenset(legacy_joins), model, source_windows
     )
+
+
+def _collect_query_shape(
+    scope: Scope,
+    dialect: str,
+    bindings: ColumnBindings,
+    active: frozenset[int],
+    *,
+    path: str = "",
+    top_level: bool = True,
+) -> dict[str, dict[str, object]]:
+    """Collect join order, repeated relations, top-level DISTINCT and QUALIFY semantics."""
+
+    if id(scope) in active:
+        raise ValueError("无法确定递归来源的查询结构")
+    if not isinstance(scope.expression, exp.Select):
+        raise ValueError("暂不支持 UNION/非 SELECT 数据源的口径语义穿透")
+    active = active | {id(scope)}
+    select = scope.expression
+    key = path or "top"
+    shape: dict[str, dict[str, object]] = {
+        JOIN_ORDER_KEY: {},
+        JOIN_REPEATS_KEY: {},
+        SELECT_DISTINCT_KEY: {},
+        QUALIFY_KEY: {},
+    }
+    join_order = _join_order(select, dialect, scope=scope, bindings=bindings)
+    if join_order is not None:
+        shape[JOIN_ORDER_KEY][key] = join_order
+    repeats = _join_repeats(select, dialect, scope=scope, bindings=bindings)
+    if repeats:
+        shape[JOIN_REPEATS_KEY][key] = repeats
+    if top_level:
+        select_distinct = _select_distinct(select, dialect)
+        if select_distinct:
+            shape[SELECT_DISTINCT_KEY][key] = select_distinct
+    qualify = _qualify(select, dialect)
+    if qualify:
+        shape[QUALIFY_KEY][key] = qualify
+    for position, node in enumerate(source_nodes(select), start=1):
+        source_scope = bindings.source_scope(scope, node)
+        if source_scope is None:
+            continue
+        child_path = f"{path}.{position}" if path else str(position)
+        child = _collect_query_shape(
+            source_scope,
+            dialect,
+            bindings,
+            active,
+            path=child_path,
+            top_level=False,
+        )
+        for key, values in child.items():
+            shape.setdefault(key, {}).update(values)
+    return shape
 
 
 def _resolve_group_alias(
@@ -500,6 +625,13 @@ def extract_candidates(
         )
         query_extras.update(_query_slice(select, dialect))
         query_extras.update(source_row_extras(scope, bindings, dialect))
+        shape = _collect_query_shape(scope, dialect, bindings, frozenset())
+        query_extras.update(
+            {
+                key: json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                for key, values in shape.items()
+            }
+        )
         for expression, alias, aggregate in projections:
             extras = {**query_extras, GROUP_BY_KEY: group_by, COLUMN_SOURCES_KEY: ""}
             resolved = bindings.resolve_windows(expression, scope)

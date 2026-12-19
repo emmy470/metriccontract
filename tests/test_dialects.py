@@ -144,6 +144,130 @@ class DialectTest(unittest.TestCase):
                     assert item.diff is not None
                     self.assertIn("time_grain", [change.field for change in item.diff.changes])
 
+    def test_cte_and_derived_subquery_filter_drift_in_every_dialect(self) -> None:
+        variants = (
+            (
+                "WITH paid AS (SELECT * FROM orders WHERE status = 'PAID') "
+                "SELECT SUM(amount) AS revenue FROM paid",
+                "'PAID'",
+                "'REFUNDED'",
+            ),
+            (
+                "SELECT SUM(amount) AS revenue FROM "
+                "(SELECT * FROM orders WHERE status = 'PAID') source_data",
+                "'PAID'",
+                "'REFUNDED'",
+            ),
+        )
+        for dialect in SUPPORTED_DIALECTS:
+            for index, (sql, before, after) in enumerate(variants, start=1):
+                with self.subTest(dialect=dialect, variant=index):
+                    source = write(self.root / dialect / f"cte{index}.sql", sql)
+                    config = source.with_suffix(".yaml")
+                    contract, scan = init_from_paths([source], dialect=dialect, output_path=config)
+                    self.assertEqual(scan.issues, [])
+                    self.assertEqual(len(scan.candidates), 1)
+                    self.assertEqual(scan.candidates[0].fingerprint.filters, ("status = 'PAID'",))
+                    write_contract_file(config, contract)
+                    self.assertEqual(check_contract(config).items[0].status, "pass")
+                    write(source, sql.replace(before, after))
+                    changed = check_contract(config)
+                    self.assertEqual(changed.items[0].status, "drift")
+                    assert changed.items[0].diff is not None
+                    self.assertIn(
+                        "filters", [change.field for change in changed.items[0].diff.changes]
+                    )
+
+    def test_unsupported_union_source_is_blocked_in_every_dialect(self) -> None:
+        sql = (
+            "SELECT SUM(amount) AS revenue FROM "
+            "(SELECT amount FROM orders UNION ALL SELECT amount FROM archive) source_data;"
+        )
+        for dialect in SUPPORTED_DIALECTS:
+            with self.subTest(dialect=dialect):
+                source = write(self.root / dialect / "unsupported.sql", sql)
+                scan = scan_paths([source], base_dir=self.root, dialect=dialect)
+                self.assertEqual(scan.candidates, [])
+                self.assertEqual(len(scan.issues), 1)
+                self.assertIn("暂不支持", scan.issues[0].message)
+                with self.assertRaisesRegex(ScanError, "暂不支持"):
+                    init_from_paths(
+                        [source],
+                        dialect=dialect,
+                        output_path=self.root / dialect / "metriccontract.yaml",
+                    )
+
+    def test_top_level_distinct_drift_in_every_dialect(self) -> None:
+        base = "SELECT SUM(amount) AS revenue FROM orders;"
+        distinct = "SELECT DISTINCT SUM(amount) AS revenue FROM orders;"
+        for dialect in SUPPORTED_DIALECTS:
+            with self.subTest(dialect=dialect):
+                source = write(self.root / dialect / "distinct.sql", base)
+                config = source.with_suffix(".yaml")
+                contract, scan = init_from_paths([source], dialect=dialect, output_path=config)
+                self.assertEqual(scan.issues, [])
+                write_contract_file(config, contract)
+                self.assertEqual(check_contract(config).items[0].status, "pass")
+                write(source, distinct)
+                changed = check_contract(config)
+                self.assertEqual(changed.items[0].status, "drift")
+                assert changed.items[0].diff is not None
+                self.assertEqual(
+                    [
+                        (change.field, change.severity.value)
+                        for change in changed.items[0].diff.changes
+                    ],
+                    [("extras.query.select_distinct", "breaking")],
+                )
+
+    def test_outer_join_order_drift_in_every_dialect(self) -> None:
+        base = (
+            "SELECT COUNT(*) AS total FROM orders o "
+            "LEFT JOIN refunds r ON o.id = r.id "
+            "INNER JOIN channels c ON o.id = c.id;"
+        )
+        reordered = (
+            "SELECT COUNT(*) AS total FROM orders o "
+            "INNER JOIN channels c ON o.id = c.id "
+            "LEFT JOIN refunds r ON o.id = r.id;"
+        )
+        for dialect in SUPPORTED_DIALECTS:
+            with self.subTest(dialect=dialect):
+                source = write(self.root / dialect / "join_order.sql", base)
+                config = source.with_suffix(".yaml")
+                contract, scan = init_from_paths([source], dialect=dialect, output_path=config)
+                self.assertEqual(scan.issues, [])
+                write_contract_file(config, contract)
+                self.assertEqual(check_contract(config).items[0].status, "pass")
+                write(source, reordered)
+                changed = check_contract(config)
+                self.assertEqual(changed.items[0].status, "drift")
+                assert changed.items[0].diff is not None
+                self.assertEqual(
+                    [
+                        (change.field, change.severity.value)
+                        for change in changed.items[0].diff.changes
+                    ],
+                    [("extras.query.join_order", "warn")],
+                )
+
+    def test_top_level_distinct_on_is_rejected(self) -> None:
+        source = write(
+            self.root / "distinct_on.sql",
+            "SELECT DISTINCT ON (region_id) region_id, SUM(amount) AS revenue "
+            "FROM orders GROUP BY region_id ORDER BY region_id;",
+        )
+        scan = scan_paths([source], base_dir=self.root, dialect="postgres")
+        self.assertEqual(scan.candidates, [])
+        self.assertEqual(len(scan.issues), 1)
+        self.assertIn("DISTINCT ON", scan.issues[0].message)
+        with self.assertRaisesRegex(ScanError, "DISTINCT ON"):
+            init_from_paths(
+                [source],
+                dialect="postgres",
+                output_path=self.root / "metriccontract.yaml",
+            )
+
     def test_native_fingerprints_round_trip_and_detect_drift(self) -> None:
         for alias, dialect, sql, before, after, window, model in _DIALECT_CASES:
             with self.subTest(dialect=dialect):

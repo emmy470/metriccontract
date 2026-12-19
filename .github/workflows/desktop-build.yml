@@ -27,8 +27,22 @@ jobs:
           $cli = Get-ChildItem dist/desktop/*.exe | Where-Object Name -NotLike '*-gui.exe'
           $process = Start-Process -FilePath $gui.FullName -ArgumentList '--check-runtime' -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          $process = Start-Process -FilePath $gui.FullName -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
           & $cli.FullName check --config examples/demo-warehouse/metriccontract.yaml
-          exit $LASTEXITCODE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $drift = Join-Path $env:RUNNER_TEMP 'metriccontract-drift'
+          Remove-Item -Recurse -Force $drift -ErrorAction SilentlyContinue
+          Copy-Item -Recurse examples/demo-warehouse $drift
+          Copy-Item "$drift/drift/ads_gmv_daily.sql" "$drift/sql/ads_gmv_daily.sql" -Force
+          & $cli.FullName check --config "$drift/metriccontract.yaml"
+          if ($LASTEXITCODE -ne 1) { exit 1 }
+          $broken = Join-Path $env:RUNNER_TEMP 'metriccontract-broken'
+          Remove-Item -Recurse -Force $broken -ErrorAction SilentlyContinue
+          Copy-Item -Recurse examples/demo-warehouse $broken
+          Set-Content -Encoding utf8 "$broken/sql/ads_gmv_daily.sql" 'SELECT COUNT( FROM ;'
+          & $cli.FullName check --config "$broken/metriccontract.yaml"
+          if ($LASTEXITCODE -ne 2) { exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows-x86_64
@@ -57,9 +71,41 @@ jobs:
           app=$(basename metriccontract-*-gui)
           test "$(stat -c '%a' "$app")" = 755
           xvfb-run -a env -u PYTHONPATH -u PYTHONHOME -u VIRTUAL_ENV PATH=/nonexistent "./$app" --check-runtime
+          xvfb-run -a env -u PYTHONPATH -u PYTHONHOME -u VIRTUAL_ENV PATH=/nonexistent "./$app" --self-test
           tar -czf "$app.tar.gz" "$app"
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-linux-x86_64
           path: dist/desktop/*.tar.gz
           if-no-files-found: error
+
+  verify-linux:
+    name: verify linux (${{ matrix.os }})
+    needs: linux
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-linux-x86_64
+          path: dist
+      - name: Install X11 verification runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libtk8.6 xvfb xauth fonts-noto-cjk
+      - name: Verify packaged archive and GUI workflow
+        run: |
+          set -euo pipefail
+          cd dist
+          archive=$(basename ./*.tar.gz)
+          tar -tzf "$archive" > members
+          test "$(wc -l < members)" -eq 1
+          tar -xzf "$archive"
+          app=$(head -n 1 members)
+          test "$(stat -c '%a' "$app")" = 755
+          sha256sum "$app"
+          xvfb-run -a env -u PYTHONPATH -u PYTHONHOME -u VIRTUAL_ENV PATH=/nonexistent "./$app" --check-runtime
+          xvfb-run -a env -u PYTHONPATH -u PYTHONHOME -u VIRTUAL_ENV PATH=/nonexistent "./$app" --self-test

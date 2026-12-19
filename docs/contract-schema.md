@@ -3,7 +3,7 @@
 版本：`version: 1`
 默认文件名：`metriccontract.yaml`
 
-对外公开字段与兼容性承诺见 [公开接口与兼容性（v0.9.0 / version 1）](public-interface.md)。
+对外公开字段与兼容性承诺见 [公开接口与兼容性（version 1）](public-interface.md)。
 
 ## 顶层字段
 
@@ -86,8 +86,21 @@ exclude:
 | `query.source_distinct` | 实际参与指标的下层 `SELECT DISTINCT`；以来源位置为键、归一化后去重投影为值的 JSON 对象。无去重为 `'{}'` | 去重的增删、字段变化或作用位置变化为 `breaking` |
 | `query.source_slice` | 下层行数限制、偏移、选行排序、选行选项及同层选行前的过滤；按来源位置保存为 JSON 对象。无截行为 `'{}'` | 截行变化为 `breaking` |
 | `metric.window_specs` | 归一化后的实际窗口定义（分区、排序、框架），按表达式中的出现顺序记录，包含直接使用和可追踪的下层投影；无窗口为 `'[]'` | 变化沿用 `severity.expression`，默认 `warn` |
+| `query.join_order` | 查询含 `LEFT` / `RIGHT` / `FULL` 外连接时，记录 `FROM` 与各关联的有序归一化签名（按作用域位置保存为 JSON 对象）；无外连接为 `'{}'` | 变化沿用 `severity.joins`，默认 `warn` |
+| `query.join_repeats` | 同层重复出现的归一化关联签名及次数（仅记录次数大于 1 的项，按作用域位置保存为 JSON 对象）；无重复为 `'{}'` | 变化沿用 `severity.joins`，默认 `warn` |
+| `query.select_distinct` | 指标所在顶层查询是否使用普通 `SELECT DISTINCT`（按作用域位置记录为 `"DISTINCT"`）；未使用为 `'{}'` | 增删为 `breaking`；`DISTINCT ON` 等复杂去重返回 `2` |
+| `query.qualify` | 归一化后的 `QUALIFY` 条件（按作用域位置保存为 JSON 对象）；无 `QUALIFY` 为 `'{}'` | 变化沿用 `severity.filters`，默认 `breaking` |
 
-这些字段不使用 `severity.extras`。对照任一方缺少新键时，只提示 `warn`：缺键表示未知，不等同于已知的 `'[]'`、`'{}'` 或 `''`。
+这些字段不使用 `severity.extras`。对照 v0.8 / v0.9 旧基线缺少核心语义键时，按缺键为未知提示 `warn`；缺键不等同于已知的 `'[]'`、`'{}'` 或 `''`。v1.0 新增可选键的兼容规则见下文。
+
+例如 `query.join_order` 的 `top` 值为有序数组（如 `["FROM orders","left join refunds ON ..."]`），`query.join_repeats` 的对象值为重复次数（如 `{"cross join regions":2}`）；相同 CTE 在不同来源位置被引用时分别记录。
+
+**v1.0 可选键兼容**：`query.join_order`、`query.join_repeats`、`query.select_distinct`、
+`query.qualify` 是 v1.0 新增的可选语义键。旧基线缺少这些键、当前 SQL 也未使用对应特性
+（当前值为 `'{}'`）时不产生差异；如果当前 SQL 实际使用了外连接顺序、重复关联、顶层
+`DISTINCT` 或 `QUALIFY`，则缺键仍按未知 `warn` 提示，不能自动当成已知空值。旧基线不会
+被自动改写。顶层 `SELECT DISTINCT ON`、`DISTINCT ON` 或复杂去重结构无法唯一判定时返回
+`2`，并定位到文件和行号。
 
 下层来源以 `FROM` 和后续 `JOIN` 的位置从 `1` 编号，逐层记录，如 `1.2` 表示首个来源内部的第二个来源。同一 CTE 在不同位置被引用时分别记录；未被指标依赖的 CTE 不计入。命名窗口按所属 `SELECT` 展开；只改窗口名、或换成等价的内联 `OVER (...)` 不算变化。
 

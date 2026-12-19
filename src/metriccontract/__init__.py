@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "0.9.1"
+__version__ = "1.0.0rc1"
 
 from .models import (  # noqa: E402
     Candidate,

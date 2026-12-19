@@ -24,8 +24,13 @@ metriccontract check --config metriccontract.yaml
 | 关联表同名列 | `SUM(o.amount)` 改为 `SUM(r.amount)` | `extras.metric.column_sources` 报告 `warn`；仅改表别名不报告漂移 |
 | 下层去重与截行 | 取消 CTE 的 `SELECT DISTINCT`；子查询的 `ORDER BY id LIMIT 10` 改成 `LIMIT 20` | `extras.query.source_distinct` / `extras.query.source_slice` 报告 `breaking` |
 | 命名窗口 | `WINDOW w AS (PARTITION BY region_id)` 改成按 `channel_id` 分区 | `extras.metric.window_specs` 默认报告 `warn`；等价改名、展开为内联不漂移 |
+| 顶层结果去重 | `SELECT SUM(amount)` 改为 `SELECT DISTINCT SUM(amount)` | `extras.query.select_distinct` 报告 `breaking` |
+| 外连接顺序与重复关联 | 交换 `LEFT JOIN` 与普通 `JOIN` 的书写顺序；重复写同一 `CROSS JOIN` | `extras.query.join_order` / `extras.query.join_repeats` 默认报告 `warn` |
+| `QUALIFY` 过滤 | ClickHouse `QUALIFY ROW_NUMBER() ... <= 1` 改为 `<= 2` | `extras.query.qualify` 沿用 `severity.filters`，默认 `breaking` |
+| CTE / FROM 子查询 | CTE 或 FROM 子查询中的 `WHERE status = 'PAID'` 改为 `'REFUNDED'` | `filters` 报告 `breaking` |
+| 非 SELECT 集合来源 | FROM 子查询或顶层结果使用 `UNION ALL` 等集合运算 | 明确报告暂不支持，返回 `2`，不产生候选 |
 
-10 种方言的合成样例在 `tests/test_dialects.py::test_common_features_and_date_grain_drift_in_every_dialect` 中验证生成契约、未变更通过和粒度漂移。Hive 使用 `DATE_FORMAT`，Doris、Presto、Spark 和 Trino 使用各自的 `DATE_TRUNC`，ClickHouse 使用 `dateTrunc`。
+10 种方言的合成样例在 `tests/test_dialects.py` 中验证：基础聚合、去重计数、过滤、关联、时间粒度漂移（`test_common_features_and_date_grain_drift_in_every_dialect`）、CTE 与 FROM 子查询过滤漂移、顶层 `DISTINCT`、外连接顺序漂移，以及不支持的 UNION 来源阻断。Hive 使用 `DATE_FORMAT`，Doris、Presto、Spark 和 Trino 使用各自的 `DATE_TRUNC`，ClickHouse 使用 `dateTrunc`。
 
 普通分组与跨表列归属的合成回归见 `tests/test_accuracy.py`，包含 Hive、SQL Server、MySQL、PostgreSQL 和 Oracle 的代表性语句，以及自连接、普通 CTE 和派生表。跨表聚合或分组键请显式使用表限定符；没有表结构时，不猜测未限定列归属。推荐使用显式分组表达式，避免依赖数据库版本、会话设置或输出别名的解析优先级。
 
@@ -89,8 +94,10 @@ END calc_revenue;
 6. 滚动窗口只推断日、月粒度；年、周等其他 interval 单位不会被猜测为近似天数。
 7. 所有方言在初始化时遇到扫描错误均返回 `2`，不创建或覆盖契约；`--force` 和 `--dry-run` 也不会跳过扫描错误。`check` 对扫描错误同样返回 `2`。
 8. 普通维度只以定义指标的 `SELECT` 为边界；不判定 `GROUP BY ALL`、`ROLLUP`、`CUBE`、`GROUPING SETS` 等复杂分组。遇到不支持的分组或无法确定的指标列、分组列归属时返回 `2`。普通 CTE 和派生表仅追踪能唯一定位的投影，不猜测表结构、派生列位置别名、递归或子查询表达式中的列来源。
-9. 下层去重与截行追踪指标使用的 `FROM` / `JOIN` 来源链。暂不推断 `DISTINCT ON`、派生通配投影的去重键、`LIMIT BY` 或查询括号外再截行；下层排序序号无法展开或命名窗口引用缺失、循环、属性冲突时返回 `2`。建议改用显式投影、排序表达式或内联窗口。
-10. 命名窗口追踪参与指标的窗口、可绑定的下层投影及下层去重和选行表达式，不从外层借用定义。未引用的 `WINDOW` 声明不影响指纹。子查询的完整分组上下文、`QUALIFY`、普通过滤的跨表血缘等仍不保证传播；这不是通用列血缘检查器。
+9. 下层去重与截行追踪指标使用的 `FROM` / `JOIN` 来源链。暂不推断 `DISTINCT ON`、派生通配投影的去重键、`LIMIT BY` 或查询括号外再截行；顶层 `DISTINCT ON` 等复杂去重同样明确返回 `2`。下层排序序号无法展开或命名窗口引用缺失、循环、属性冲突时返回 `2`。建议改用显式投影、排序表达式或内联窗口。
+10. 命名窗口追踪参与指标的窗口、可绑定的下层投影及下层去重和选行表达式，不从外层借用定义。未引用的 `WINDOW` 声明不影响指纹。`QUALIFY` 条件按指标所在 `SELECT` 作用域记录，嵌套来源按路径一并追踪；普通过滤的跨表同名列归属仍不保证传播，这不是通用列血缘检查器。外连接顺序按保守策略记录，若同一层同时含可交换的内部关联，调整顺序可能提示 `warn` 供人工复核。
+
+`QUALIFY` 依赖方言解析器支持；Presto / Trino 等不支持该语法的解析器会在扫描时返回解析错误（退出码 `2`），不会静默跳过。只有解析成功的 SQL 才可能生成指纹。
 
 ## 复现
 

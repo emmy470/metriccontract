@@ -742,6 +742,28 @@ def cases() -> tuple[Case, ...]:
         *group_and_owner_cases(),
         *source_row_cases(),
         *named_window_cases(),
+        Case(
+            "unregistered-same-alias-in-other-file",
+            "hive",
+            {FILE: gross},
+            {FILE: gross, OTHER_FILE: gross.replace("demo_orders", "demo_refunds")},
+            (Expected("pass"), Expected("new", "order_total_2")),
+        ),
+        Case(
+            "unregistered-same-alias-in-two-other-files",
+            "hive",
+            {FILE: gross},
+            {
+                FILE: gross,
+                OTHER_FILE: gross.replace("demo_orders", "demo_refunds"),
+                "sql/archive.sql": gross.replace("demo_orders", "demo_archive"),
+            },
+            (
+                Expected("pass"),
+                Expected("new", "order_total_2"),
+                Expected("new", "order_total_3"),
+            ),
+        ),
         pair(
             "and-parentheses",
             query(suffix="WHERE (a = 1 AND b = 2)"),
@@ -797,6 +819,26 @@ def cases() -> tuple[Case, ...]:
             drift(("extras.query.group_by", "breaking"), ("time_column", "breaking")),
         ),
         pair(
+            "hive-date-cast-grain",
+            "SELECT CAST(event_time AS DATE) AS event_time, SUM(amount) AS order_total "
+            "FROM orders GROUP BY CAST(event_time AS DATE)",
+            "SELECT CAST(event_time AS TIMESTAMP) AS event_time, SUM(amount) AS order_total "
+            "FROM orders GROUP BY CAST(event_time AS TIMESTAMP)",
+            drift(("extras.query.group_by", "breaking")),
+            "hive",
+        ),
+        pair(
+            "clickhouse-date-trunc-timezone",
+            "SELECT dateTrunc('day', event_time, 'UTC') AS event_time, "
+            "SUM(amount) AS order_total FROM orders "
+            "GROUP BY dateTrunc('day', event_time, 'UTC')",
+            "SELECT dateTrunc('day', event_time, 'Asia/Shanghai') AS event_time, "
+            "SUM(amount) AS order_total FROM orders "
+            "GROUP BY dateTrunc('day', event_time, 'Asia/Shanghai')",
+            drift(("extras.query.group_by", "breaking")),
+            "clickhouse",
+        ),
+        pair(
             "rolling-window",
             query(suffix="WHERE dt >= DATE_SUB(CURRENT_DATE, 30)"),
             query(suffix="WHERE dt >= DATE_SUB(CURRENT_DATE, 7)"),
@@ -839,6 +881,73 @@ def cases() -> tuple[Case, ...]:
             gross.strip().rstrip(";") + " UNION ALL " + query(source="demo_archive"),
             Expected("error", diagnostic="暂不支持"),
         ),
+        pair(
+            "cross-join-duplicate-multiplies-rows",
+            "SELECT COUNT(*) AS order_total FROM orders o CROSS JOIN regions r1",
+            "SELECT COUNT(*) AS order_total FROM orders o CROSS JOIN regions r1 "
+            "CROSS JOIN regions r1",
+            drift(("extras.query.join_repeats", "warn")),
+            "postgres",
+        ),
+        pair(
+            "full-and-inner-join-order",
+            "SELECT COUNT(*) AS order_total FROM orders o FULL JOIN refunds r ON o.id = r.id "
+            "INNER JOIN channels c ON o.id = c.id",
+            "SELECT COUNT(*) AS order_total FROM orders o INNER JOIN channels c ON o.id = c.id "
+            "FULL JOIN refunds r ON o.id = r.id",
+            drift(("extras.query.join_order", "warn")),
+            "postgres",
+        ),
+        pair(
+            "ordinary-inner-join-reordered-is-equivalent",
+            "SELECT COUNT(*) AS order_total FROM orders o JOIN refunds r ON o.id = r.id "
+            "JOIN channels c ON o.id = c.id",
+            "SELECT COUNT(*) AS order_total FROM orders o JOIN channels c ON o.id = c.id "
+            "JOIN refunds r ON o.id = r.id",
+            Expected("pass"),
+            "postgres",
+        ),
+        pair(
+            "left-and-inner-join-order",
+            "SELECT COUNT(*) AS order_total FROM orders o LEFT JOIN refunds r ON o.id = r.id "
+            "INNER JOIN channels c ON o.id = c.id",
+            "SELECT COUNT(*) AS order_total FROM orders o INNER JOIN channels c ON o.id = c.id "
+            "LEFT JOIN refunds r ON o.id = r.id",
+            drift(("extras.query.join_order", "warn")),
+            "postgres",
+        ),
+        pair(
+            "clickhouse-qualify-threshold",
+            "SELECT id, SUM(amount) AS order_total FROM orders GROUP BY id "
+            "QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY ts) <= 1",
+            "SELECT id, SUM(amount) AS order_total FROM orders GROUP BY id "
+            "QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY ts) <= 2",
+            drift(("extras.query.qualify", "breaking")),
+            "clickhouse",
+        ),
+        pair(
+            "clickhouse-qualify-formatting-is-equivalent",
+            "SELECT id, SUM(amount) AS order_total FROM orders GROUP BY id "
+            "QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY ts) <= 1",
+            "select id, sum(amount) as order_total from orders group by id "
+            "qualify row_number() over (partition by id order by ts) <= 1",
+            Expected("pass"),
+            "clickhouse",
+        ),
+        pair(
+            "top-level-select-distinct-on-window",
+            "SELECT SUM(amount) OVER (PARTITION BY region_id) AS order_total FROM orders",
+            "SELECT DISTINCT SUM(amount) OVER (PARTITION BY region_id) AS order_total FROM orders",
+            drift(("extras.query.select_distinct", "breaking")),
+            "postgres",
+        ),
+        pair(
+            "top-level-select-distinct-on-aggregate",
+            "SELECT region_id, SUM(amount) AS order_total FROM orders GROUP BY region_id",
+            "SELECT DISTINCT region_id, SUM(amount) AS order_total FROM orders GROUP BY region_id",
+            drift(("extras.query.select_distinct", "breaking")),
+            "postgres",
+        ),
     )
 
 
@@ -874,7 +983,6 @@ def observe(case: Case, root: Path) -> dict[str, Verdict]:
             item.message or "",
         )
         for item in report.items
-        if item.status != "new"
     }
 
 
@@ -891,8 +999,11 @@ def measure() -> dict[str, object]:
             remove_scratch(root)
         counts.update("actual_" + verdict.status for verdict in verdicts.values())
         key = f"{case.dialect}/{case.name}"
-        if verdicts.keys() - {expected.metric for expected in case.expected}:
+        expected_names = {expected.metric for expected in case.expected}
+        if verdicts.keys() - expected_names:
             failures.append(f"{key}: unexpected registered verdicts")
+        for extra_name in expected_names - verdicts.keys():
+            failures.append(f"{key}/{extra_name}: expected result is absent")
         for expected in case.expected:
             counts["expected_" + expected.status] += 1
             actual = verdicts.get(expected.metric, Verdict("absent", (), ""))

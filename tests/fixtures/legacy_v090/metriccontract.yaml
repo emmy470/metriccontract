@@ -1,0 +1,182 @@
+version: 1
+defaults:
+  dialect: postgres
+sql_paths:
+- sql/**/*.sql
+metrics:
+- name: duplicate_revenue
+  description: 自动发现：sql/duplicate.sql:1
+  source: sql/duplicate.sql
+  tags: []
+  baseline:
+    fingerprint:
+      metric: duplicate_revenue
+      model: orders
+      aggregate: sum
+      expression: SUM(paid_amount)
+      filters: []
+      time_grain: none
+      distinct_keys: []
+      joins: []
+      extras:
+        metric.column_sources: ''
+        metric.window_specs: '[]'
+        query.group_by: '[]'
+        query.source_distinct: '{}'
+        query.source_slice: '{}'
+    recorded_at: '2026-12-19'
+    reason: init 自动生成，需人工确认
+  severity:
+    model: warn
+    aggregate: warn
+    expression: warn
+    filters: breaking
+    time_grain: breaking
+    time_column: breaking
+    distinct_keys: warn
+    joins: warn
+    currency: breaking
+    timezone: breaking
+    extras: info
+- name: duplicate_revenue_2
+  description: 自动发现：sql/duplicate.sql:2
+  source: sql/duplicate.sql
+  sql_alias: duplicate_revenue
+  tags: []
+  baseline:
+    fingerprint:
+      metric: duplicate_revenue_2
+      model: orders
+      aggregate: sum
+      expression: SUM(net_amount)
+      filters: []
+      time_grain: none
+      distinct_keys: []
+      joins: []
+      extras:
+        metric.column_sources: ''
+        metric.window_specs: '[]'
+        query.group_by: '[]'
+        query.source_distinct: '{}'
+        query.source_slice: '{}'
+    recorded_at: '2026-12-19'
+    reason: init 自动生成，需人工确认
+  severity:
+    model: warn
+    aggregate: warn
+    expression: warn
+    filters: breaking
+    time_grain: breaking
+    time_column: breaking
+    distinct_keys: warn
+    joins: warn
+    currency: breaking
+    timezone: breaking
+    extras: info
+- name: revenue
+  description: 自动发现：sql/grouped.sql:1
+  source: sql/grouped.sql
+  tags: []
+  baseline:
+    fingerprint:
+      metric: revenue
+      model: orders
+      aggregate: sum
+      expression: SUM(amount)
+      filters: []
+      time_grain: none
+      distinct_keys: []
+      joins: []
+      extras:
+        metric.column_sources: ''
+        metric.window_specs: '[]'
+        query.group_by: '["\"orders\".region_id"]'
+        query.source_distinct: '{}'
+        query.source_slice: '{}'
+    recorded_at: '2026-12-19'
+    reason: init 自动生成，需人工确认
+  severity:
+    model: warn
+    aggregate: warn
+    expression: warn
+    filters: breaking
+    time_grain: breaking
+    time_column: breaking
+    distinct_keys: warn
+    joins: warn
+    currency: breaking
+    timezone: breaking
+    extras: info
+- name: joined_revenue
+  description: 自动发现：sql/joined.sql:1
+  source: sql/joined.sql
+  tags: []
+  baseline:
+    fingerprint:
+      metric: joined_revenue
+      model: orders
+      aggregate: sum
+      expression: SUM(amount)
+      filters: []
+      time_grain: none
+      distinct_keys: []
+      joins:
+      - join refunds ON "orders".id = "refunds".order_id
+      extras:
+        metric.column_sources: SUM("orders".amount)
+        metric.window_specs: '[]'
+        query.group_by: '[]'
+        query.source_distinct: '{}'
+        query.source_slice: '{}'
+    recorded_at: '2026-12-19'
+    reason: init 自动生成，需人工确认
+  severity:
+    model: warn
+    aggregate: warn
+    expression: warn
+    filters: breaking
+    time_grain: breaking
+    time_column: breaking
+    distinct_keys: warn
+    joins: warn
+    currency: breaking
+    timezone: breaking
+    extras: info
+- name: running
+  description: 自动发现：sql/windowed.sql:1
+  source: sql/windowed.sql
+  tags: []
+  baseline:
+    fingerprint:
+      metric: running
+      model: orders
+      aggregate: sum
+      expression: SUM(amount) OVER (PARTITION BY region_id ORDER BY order_id)
+      filters: []
+      time_grain: none
+      distinct_keys: []
+      joins: []
+      extras:
+        metric.column_sources: ''
+        metric.window_specs: '["OVER (PARTITION BY \"orders\".region_id ORDER BY \"orders\".order_id)"]'
+        query.group_by: '[]'
+        query.source_distinct: '{}'
+        query.source_slice: '{}'
+        window.1.frame: DEFAULT
+        window.1.order_by: order_id ASC
+        window.1.partition_by: region_id
+    recorded_at: '2026-12-19'
+    reason: init 自动生成，需人工确认
+  severity:
+    model: warn
+    aggregate: warn
+    expression: warn
+    filters: breaking
+    time_grain: breaking
+    time_column: breaking
+    distinct_keys: warn
+    joins: warn
+    currency: breaking
+    timezone: breaking
+    extras: info
+fail_on: warn

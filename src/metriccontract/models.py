@@ -14,9 +14,25 @@ COLUMN_SOURCES_KEY = "metric.column_sources"
 SOURCE_DISTINCT_KEY = "query.source_distinct"
 SOURCE_SLICE_KEY = "query.source_slice"
 WINDOW_SPECS_KEY = "metric.window_specs"
-SEMANTIC_EXTRAS = frozenset(
-    {GROUP_BY_KEY, COLUMN_SOURCES_KEY, SOURCE_DISTINCT_KEY, SOURCE_SLICE_KEY, WINDOW_SPECS_KEY}
+JOIN_ORDER_KEY = "query.join_order"
+SELECT_DISTINCT_KEY = "query.select_distinct"
+QUALIFY_KEY = "query.qualify"
+JOIN_REPEATS_KEY = "query.join_repeats"
+CORE_SEMANTIC_EXTRAS = frozenset(
+    {
+        GROUP_BY_KEY,
+        COLUMN_SOURCES_KEY,
+        SOURCE_DISTINCT_KEY,
+        SOURCE_SLICE_KEY,
+        WINDOW_SPECS_KEY,
+    }
 )
+SEMANTIC_EXTRAS = CORE_SEMANTIC_EXTRAS | {
+    JOIN_ORDER_KEY,
+    SELECT_DISTINCT_KEY,
+    QUALIFY_KEY,
+    JOIN_REPEATS_KEY,
+}
 
 
 class Severity(StrEnum):

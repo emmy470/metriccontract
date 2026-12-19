@@ -9,6 +9,10 @@ from ..errors import DiffError
 from ..models import (
     COLUMN_SOURCES_KEY,
     GROUP_BY_KEY,
+    JOIN_ORDER_KEY,
+    JOIN_REPEATS_KEY,
+    QUALIFY_KEY,
+    SELECT_DISTINCT_KEY,
     SEMANTIC_EXTRAS,
     SOURCE_DISTINCT_KEY,
     SOURCE_SLICE_KEY,
@@ -21,6 +25,8 @@ from ..models import (
 )
 
 _SEQUENCE_FIELDS = ("filters", "distinct_keys", "joins")
+_OPTIONAL_EXTRAS = frozenset({JOIN_ORDER_KEY, JOIN_REPEATS_KEY, QUALIFY_KEY, SELECT_DISTINCT_KEY})
+_NEUTRAL_EXTRAS = frozenset({"", "{}", "[]"})
 _SCALAR_FIELDS = (
     "metric",
     "model",
@@ -106,6 +112,12 @@ def _extras_changes(
         after = head.extras.get(key)
         if before == after:
             continue
+        if (
+            key in _OPTIONAL_EXTRAS
+            and (before is None or before in _NEUTRAL_EXTRAS)
+            and (after is None or after in _NEUTRAL_EXTRAS)
+        ):
+            continue
         severity = rules.extras
         message = f"extras[{key}] 由 {before!r} 变为 {after!r}"
         if key in SEMANTIC_EXTRAS and (before is None or after is None):
@@ -127,6 +139,18 @@ def _extras_changes(
         elif key == WINDOW_SPECS_KEY:
             severity = rules.expression
             message = "指标使用的窗口定义发生变化"
+        elif key == JOIN_ORDER_KEY:
+            severity = rules.joins
+            message = "外连接及同层关联的书写顺序发生变化，可能改变结果行"
+        elif key == JOIN_REPEATS_KEY:
+            severity = rules.joins
+            message = "重复的关联签名发生变化，可能成倍放大结果行"
+        elif key == SELECT_DISTINCT_KEY:
+            severity = Severity.BREAKING
+            message = "顶层查询的结果去重规则发生变化"
+        elif key == QUALIFY_KEY:
+            severity = rules.filters
+            message = "QUALIFY 窗口过滤条件发生变化"
         result.append(
             FieldChange(
                 field=f"extras.{key}",

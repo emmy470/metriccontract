@@ -146,6 +146,25 @@ def _new_diff(name: str, candidate: MetricFingerprint | None) -> MetricDiff:
     )
 
 
+def _unregistered_diff(name: str, alias: str, candidate: MetricFingerprint) -> MetricDiff:
+    message = f"SQL 中存在未登记指标（别名 {alias}）" if name != alias else "SQL 中存在未登记指标"
+    fingerprint = candidate.model_copy(update={"metric": name})
+    return MetricDiff(
+        metric=name,
+        head_digest=fingerprint.digest,
+        new_metric=True,
+        changes=[
+            FieldChange(
+                field="metric",
+                severity=Severity.INFO,
+                before=None,
+                after=name,
+                message=message,
+            )
+        ],
+    )
+
+
 def _path_key(path: str | Path) -> str:
     return os.path.normcase(str(Path(path).resolve(strict=False)))
 
@@ -284,7 +303,7 @@ def _match_candidates(
     *,
     base_dir: Path,
     baselines: dict[str, MetricFingerprint],
-) -> tuple[dict[str, Candidate], set[str]]:
+) -> tuple[dict[str, Candidate], set[str], set[int]]:
     """Prefer exact fingerprints and unique source/model evidence over SQL order."""
 
     by_alias: dict[str, list[Candidate]] = defaultdict(list)
@@ -320,6 +339,7 @@ def _match_candidates(
     }
     matches: dict[str, Candidate] = {}
     ambiguous: set[str] = set()
+    ambiguous_candidates: set[int] = set()
     available = set(digests)
     for pool in (scoped, fallback):
         exact = {
@@ -357,10 +377,14 @@ def _match_candidates(
         _pair_uncontested(by_model, available, matches)
         uncertain = _pair_uncontested(pool, available, matches)
         ambiguous.update(uncertain)
+        for options in uncertain.values():
+            ambiguous_candidates.update(
+                id(candidate) for candidate in options if id(candidate) in available
+            )
         available.difference_update(
             id(candidate) for options in uncertain.values() for candidate in options
         )
-    return matches, ambiguous
+    return matches, ambiguous, ambiguous_candidates
 
 
 def _override_patterns(path_override: PathOverride | None) -> tuple[Path, ...] | None:
@@ -582,7 +606,7 @@ def check_loaded_contract(
     baselines = _contract_baselines(contract)
     coverage = _ScanCoverage.from_scan(scan, base_dir, imported)
     metrics = _eligible_metrics(contract, scan, base_dir=base_dir, changed=changed)
-    matches, ambiguous = _match_candidates(
+    matches, ambiguous, ambiguous_candidates = _match_candidates(
         contract, metrics, scan.candidates, base_dir=base_dir, baselines=baselines
     )
 
@@ -645,21 +669,26 @@ def check_loaded_contract(
         )
 
     if include_unregistered:
+        matched_candidate_ids = {
+            id(candidate) for candidate in matches.values()
+        } | ambiguous_candidates
         for candidate in scan.candidates:
-            name = candidate.fingerprint.metric
-            if name in registered:
+            if id(candidate) in matched_candidate_ids:
                 continue
-            registered.add(name)
+            name = candidate.fingerprint.metric
             if _metric_name_excluded(name, contract):
                 excluded.append(name)
                 continue
+            display = _unique_name(name, registered)
             report.items.append(
                 CheckItem(
-                    metric=name,
+                    metric=display,
                     source=candidate.source,
                     status="new",
-                    diff=_new_diff(name, candidate.fingerprint),
-                    message="SQL 中存在未登记指标",
+                    diff=_unregistered_diff(display, name, candidate.fingerprint),
+                    message=f"SQL 中存在未登记指标（别名 {name}）"
+                    if display != name
+                    else "SQL 中存在未登记指标",
                 )
             )
     report.excluded_metrics = sorted(set(excluded))
@@ -702,7 +731,7 @@ def accept_baselines(
     coverage = _ScanCoverage.from_scan(scan, base_dir, imported)
     metrics = _eligible_metrics(contract, scan, base_dir=base_dir, changed=changed)
     eligible = {metric.name for metric in metrics}
-    matches, ambiguous = _match_candidates(
+    matches, ambiguous, _ = _match_candidates(
         contract, metrics, scan.candidates, base_dir=base_dir, baselines=baselines
     )
     updated: list[str] = []

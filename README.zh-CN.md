@@ -137,6 +137,8 @@ Categories=Development;
 
 独立桌面程序支持 `--config`、可重复的 `--path` 和 `--check-runtime`。图形启动失败时 Windows 会显示错误对话框；诊断日志位于 Windows 的 `%LOCALAPPDATA%\metriccontract\startup-error.log`，或 Linux 的 `$XDG_STATE_HOME/metriccontract/startup-error.log`（默认 `~/.local/state/metriccontract/startup-error.log`）。
 
+发布验收时可用 `--self-test`：通过真实 Tk 组件自动走通默认契约生成、漂移详情、预览写回与本地备份、HTML 导出，不弹出文件选择对话框。
+
 ### 本地构建独立桌面版
 
 在目标系统上原生构建。构建机需 x86_64、Python 3.11+ 和可用的 Tkinter；Ubuntu 22.04 自带 Python 3.10，请另备较新解释器，不替换系统 Python。Linux 建议在目标范围内最老的 Ubuntu/glibc 上构建，并使用启用 Xft/Fontconfig 的 Tk（如 Ubuntu 的 `libtk8.6`），避免中文字体无法正确显示。
@@ -543,8 +545,8 @@ dbt tests 验证数据质量；`metriccontract` 验证「指标定义本身是�
 - **v0.8.0**：识别普通分组、跨表同名列、下层去重与截行及命名窗口漂移；支持逐字段的只读迁移预览。
 - **v0.9.1**：维护版本，在不改变公开 v1 接口的前提下强化错误处理与输入校验。
 - **v0.9.0**：稳定边界版本。冻结 CLI 退出码、JSON v1、Markdown / HTML 结构、Action 输入输出与契约 v1；统一 CLI / GUI / HTML 的完整字段值与诊断；完成 v0.7.1 / v0.8.0 旧契约兼容和发布验收。
-- **后续**：SARIF / JUnit、GitLab CI / pre-commit。
-- **v1.0 候选**：CSV/Parquet 导出与仓库口径对比，连接「SQL 口径」与「结果口径」。
+- **v1.0.0-rc.1**：正式版门槛候选。补充外连接顺序、重复关联、顶层 `DISTINCT` 与 `QUALIFY` 漂移检测；报告跨文件同别名的未登记指标；扩展 10 种方言回归矩阵；完成 v0.7.1–v0.9.x 旧契约与双平台桌面打包流程验证。
+- **后续**：SARIF / JUnit、GitLab CI / pre-commit，以及后续再评估的 CSV/Parquet 结果口径比较。
 
 ---
 

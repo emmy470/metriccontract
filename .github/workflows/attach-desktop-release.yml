@@ -34,7 +34,13 @@ jobs:
         id: source
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ && "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          version=${TAG#v}
+          prerelease=false
+          if [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-rc\.([0-9]+)$ ]]; then
+            version="${BASH_REMATCH[1]}rc${BASH_REMATCH[2]}"
+            prerelease=true
+          fi
           repo="repos/$GH_REPO"
           tag_object=$(gh api "$repo/git/ref/tags/$TAG" --jq '.object | select(.type == "tag") | .sha')
           [[ "$tag_object" =~ ^[a-f0-9]{40}$ ]]
@@ -45,20 +51,22 @@ jobs:
             .head_branch == $tag and .head_sha == $commit and .conclusion == "success"' >/dev/null
           gh api "$repo/actions/workflows/ci.yml/runs?head_sha=$commit&event=push&branch=main&status=success" |
             jq -e '.workflow_runs | length > 0' >/dev/null
-          release=$(gh api "$repo/releases?per_page=100" | jq -er --arg tag "$TAG" --arg commit "$commit" '
-            [.[] | select(.tag_name == $tag and .target_commitish == $commit and .draft and (.prerelease | not))] |
+          release=$(gh api "$repo/releases?per_page=100" | jq -er --arg tag "$TAG" --arg commit "$commit" --argjson prerelease "$prerelease" '
+            [.[] | select(.tag_name == $tag and .target_commitish == $commit and .draft and .prerelease == $prerelease)] |
             select(length == 1) | .[0].id')
           [[ "$release" =~ ^[0-9]+$ ]]
-          printf 'release_id=%s\n' "$release" >> "$GITHUB_OUTPUT"
+          printf 'release_id=%s\nversion=%s\nprerelease=%s\n' "$release" "$version" "$prerelease" >> "$GITHUB_OUTPUT"
 
       - name: Verify archives and attach release files
         env:
           RELEASE_ID: ${{ steps.source.outputs.release_id }}
+          VERSION: ${{ steps.source.outputs.version }}
+          PRERELEASE: ${{ steps.source.outputs.prerelease }}
         run: |
           set -euo pipefail
           cd "$(mktemp -d)"
           repo="repos/$GH_REPO"
-          version=${TAG#v}
+          version="$VERSION"
           windows_gui="metriccontract-$version-windows-x86_64-gui.exe"
           windows_cli="metriccontract-$version-windows-x86_64.exe"
           linux_gui="metriccontract-$version-linux-x86_64-gui"
@@ -84,7 +92,7 @@ jobs:
           sha256sum "$windows_gui" "$windows_cli" "$linux_gui.tar.gz" > SHA256SUMS.txt
 
           before=$(gh api "$repo/releases/$RELEASE_ID")
-          jq -e '.draft and (.prerelease | not)' <<< "$before" >/dev/null
+          jq -e --argjson prerelease "$PRERELEASE" '.draft and .prerelease == $prerelease' <<< "$before" >/dev/null
           for file in "$windows_gui" "$windows_cli" "$linux_gui.tar.gz" SHA256SUMS.txt; do
             sha=$(sha256sum "$file" | cut -d' ' -f1)
             size=$(stat -c '%s' "$file")

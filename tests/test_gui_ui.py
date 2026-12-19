@@ -631,5 +631,24 @@ class GuiUiTest(unittest.TestCase):
             )
 
 
+@unittest.skipUnless(
+    os.environ.get("METRICCONTRACT_RUN_GUI_TESTS") == "1",
+    "set METRICCONTRACT_RUN_GUI_TESTS=1 to run desktop GUI tests",
+)
+class DesktopSelfTest(unittest.TestCase):
+    def test_builtin_self_test_exercises_real_desktop_workflow(self) -> None:
+        if tk is None:
+            self.skipTest("Tkinter is not available")
+        try:
+            window = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"Tk display is not available: {exc}")
+        window.withdraw()
+        window.destroy()
+        from metriccontract.desktop_selftest import run_gui_self_test
+
+        run_gui_self_test()
+
+
 if __name__ == "__main__":
     unittest.main()

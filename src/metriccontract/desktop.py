@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from . import __version__
+from .desktop_selftest import run_gui_self_test
 
 
 def _write_startup_log(error: Exception) -> Path | None:
@@ -46,9 +47,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--config", default="metriccontract.yaml", help="契约文件")
     parser.add_argument("--path", action="append", default=[], help="SQL 文件或目录，可重复指定")
     parser.add_argument("--check-runtime", action="store_true", help="检查图形环境，不打开主窗口")
+    parser.add_argument("--self-test", action="store_true", help="运行本地桌面流程自检")
     args = parser.parse_args(argv)
 
     try:
+        if args.self_test:
+            run_gui_self_test()
+            if sys.stdout is not None:
+                print("桌面流程自检通过")
+            return 0
+
         from .gui import gui_runtime_check, run_gui
 
         if args.check_runtime:
@@ -58,4 +66,4 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         return run_gui(args.config, args.path)
     except Exception as exc:
-        return _show_startup_error(exc, check_runtime=args.check_runtime)
+        return _show_startup_error(exc, check_runtime=args.check_runtime or args.self_test)

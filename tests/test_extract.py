@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+import json
 import unittest
 
 import sqlglot
 
 from metriccontract.extract.candidate import extract_candidates
-from metriccontract.models import Candidate
+from metriccontract.models import (
+    JOIN_ORDER_KEY,
+    JOIN_REPEATS_KEY,
+    QUALIFY_KEY,
+    SELECT_DISTINCT_KEY,
+    Candidate,
+)
 
 
 def extract(sql: str, dialect: str = "hive") -> list[Candidate]:
@@ -418,6 +425,35 @@ class ExtractTest(unittest.TestCase):
                 ") "
                 "SELECT SUM(paid_amount) AS gmv FROM all_orders"
             )
+
+    def test_query_shape_extras_are_structured_and_keep_shared_cte_paths(self) -> None:
+        fingerprint = extract(
+            "WITH base AS ("
+            "SELECT o.id FROM orders o LEFT JOIN refunds r ON o.id = r.order_id"
+            ") "
+            "SELECT COUNT(*) AS total FROM base b1 "
+            "JOIN base b2 ON b1.id = b2.id "
+            "CROSS JOIN regions g CROSS JOIN regions g "
+            "QUALIFY ROW_NUMBER() OVER (ORDER BY b1.id) <= 3",
+            dialect="postgres",
+        )[0].fingerprint
+        expected_order = [
+            "FROM orders",
+            'left join refunds ON "orders".id = "refunds".order_id',
+        ]
+        self.assertEqual(
+            json.loads(fingerprint.extras[JOIN_ORDER_KEY]),
+            {"1": expected_order, "2": expected_order},
+        )
+        self.assertEqual(
+            json.loads(fingerprint.extras[JOIN_REPEATS_KEY]),
+            {"top": {"cross join regions": 2}},
+        )
+        self.assertEqual(
+            json.loads(fingerprint.extras[QUALIFY_KEY]),
+            {"top": "ROW_NUMBER() OVER (ORDER BY id) <= 3"},
+        )
+        self.assertEqual(json.loads(fingerprint.extras[SELECT_DISTINCT_KEY]), {})
 
 
 if __name__ == "__main__":

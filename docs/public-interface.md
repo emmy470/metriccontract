@@ -1,4 +1,4 @@
-# 公开接口与兼容性（v0.9.0 / version 1）
+# 公开接口与兼容性（version 1，v0.9.0 起）
 
 本页冻结 v0.9.0 起对外可依赖的接口。v0.9.x 与 v1.x 只做向后兼容的增量；
 删除或重命名字段、改变字段类型或含义、改变退出码语义，都需要先升级接口版本并保留旧格式说明。
@@ -119,5 +119,13 @@
 ## 7. 契约 `version: 1`
 
 `metriccontract.yaml` 的顶层、`metric`、`baseline`、`fingerprint`、`severity`、`exclude`
-字段定义见 [contract-schema.md](contract-schema.md)。`version: 1` 的字段类型与语义保持稳定；
-`fingerprint.extras` 中新增语义键时，按旧契约缺键为「未知（`warn`）」的规则兼容，并要求只读预览后再人工确认写回。
+字段定义见 [contract-schema.md](contract-schema.md)。`version: 1` 的字段类型与语义保持稳定。
+
+v1.0.0 在 `fingerprint.extras` 中新增 `query.join_order`、`query.join_repeats`、
+`query.select_distinct`、`query.qualify` 四个可选语义键，不改变契约版本号、CLI 退出码、
+JSON `version: 1` 或 Action 输入输出。旧契约缺少这些键时：
+
+- 当前 SQL 同样未使用对应特性（当前值为 `'{}'`）不产生差异；
+- 当前 SQL 使用了外连接顺序、重复关联、顶层 `DISTINCT` 或 `QUALIFY` 时，按旧基线缺键为
+  「未知（`warn`）」提示，并要求只读预览后再人工确认写回；
+- 不得把缺少的键自动当成已知空值，也不自动改写旧契约。

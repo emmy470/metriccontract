@@ -15,7 +15,13 @@ from metriccontract.checker import (
 from metriccontract.config import ContractConfig, load_contract, write_contract_file
 from metriccontract.errors import ChangeError, ConfigError, ScanError
 from metriccontract.extract.scanner import scan_paths
-from metriccontract.models import SEMANTIC_EXTRAS
+from metriccontract.models import (
+    CORE_SEMANTIC_EXTRAS,
+    JOIN_ORDER_KEY,
+    JOIN_REPEATS_KEY,
+    QUALIFY_KEY,
+    SELECT_DISTINCT_KEY,
+)
 
 from .helpers import (
     clean_git_environment,
@@ -100,7 +106,7 @@ metrics:
         self.assertEqual(item.status, "drift")
         assert item.diff is not None
         changes = {change.field: change for change in item.diff.changes}
-        self.assertEqual(set(changes), {f"extras.{key}" for key in SEMANTIC_EXTRAS})
+        self.assertEqual(set(changes), {f"extras.{key}" for key in CORE_SEMANTIC_EXTRAS})
         self.assertFalse(item.diff.has_breaking)
         for change in changes.values():
             self.assertEqual(change.severity, "warn")
@@ -198,6 +204,125 @@ metrics:
         path = write(self.root / "metriccontract.yaml", self._contract())
         report = check_contract(path)
         self.assertEqual(report.counts()["new"], 1)
+
+    def test_same_alias_unregistered_in_other_files_and_same_source(self) -> None:
+        path = write(self.root / "metriccontract.yaml", self._contract())
+        write(
+            self.root / "sql" / "extra_one.sql",
+            "SELECT SUM(order_amount) AS gmv_daily FROM demo_orders",
+        )
+        write(
+            self.root / "sql" / "extra_two.sql",
+            "SELECT SUM(net_amount) AS gmv_daily FROM demo_orders",
+        )
+        report = check_contract(path)
+        self.assertEqual(report.counts()["pass"], 1)
+        self.assertEqual(report.counts()["new"], 2)
+        new_items = {item.metric: item for item in report.items if item.status == "new"}
+        self.assertEqual(set(new_items), {"gmv_daily_2", "gmv_daily_3"})
+        self.assertEqual(
+            {item.source for item in new_items.values()},
+            {"sql/extra_one.sql", "sql/extra_two.sql"},
+        )
+        for item in new_items.values():
+            assert item.diff is not None
+            self.assertEqual(item.diff.changes[0].field, "metric")
+            self.assertIn("gmv_daily", item.diff.changes[0].message)
+
+        write(self.sql, SQL + "\nSELECT SUM(gross_amount) AS gmv_daily FROM demo_orders;\n")
+        report = check_contract(path, path_override=self.root / "sql" / "gmv.sql")
+        self.assertEqual(
+            {item.metric: item.status for item in report.items},
+            {"gmv_daily": "pass", "gmv_daily_2": "new"},
+        )
+
+    def test_ambiguous_registered_candidates_are_not_also_new(self) -> None:
+        path = write(self.root / "metriccontract.yaml", self._contract())
+        write(
+            self.sql,
+            SQL.replace("paid_amount", "total_fee") + SQL.replace("paid_amount", "net_fee"),
+        )
+        report = check_contract(path)
+        self.assertEqual(report.counts()["error"], 1)
+        self.assertEqual(report.counts()["new"], 0)
+        self.assertEqual([item.metric for item in report.items], ["gmv_daily"])
+
+    def test_v090_contract_matches_same_file_aliases_without_optional_extras(self) -> None:
+        gross = SQL.replace("paid_amount", "order_amount")
+        write(self.sql, SQL + gross)
+        path = self.root / "metriccontract.yaml"
+        contract, _ = init_from_path(self.sql, dialect="hive", output_path=path)
+        optional = {JOIN_ORDER_KEY, JOIN_REPEATS_KEY, QUALIFY_KEY, SELECT_DISTINCT_KEY}
+        for metric in contract.metrics:
+            assert metric.baseline is not None
+            fingerprint = metric.baseline.fingerprint
+            metric.baseline.fingerprint = fingerprint.model_copy(
+                update={
+                    "extras": {
+                        key: value
+                        for key, value in fingerprint.extras.items()
+                        if key not in optional
+                    }
+                }
+            )
+        write_contract_file(path, contract)
+        self.assertEqual(check_contract(path).counts()["pass"], 2)
+
+        write(self.sql, gross + SQL.replace("paid_amount", "net_amount"))
+        items = {item.metric: item for item in check_contract(path).items}
+        self.assertEqual(items["gmv_daily"].status, "drift")
+        assert items["gmv_daily"].diff is not None
+        self.assertEqual(
+            [(change.field, change.severity.value) for change in items["gmv_daily"].diff.changes],
+            [("expression", "warn")],
+        )
+        self.assertEqual(items["gmv_daily_2"].status, "pass")
+
+    def test_v090_contract_reports_new_optional_semantics_as_unknown_warn(self) -> None:
+        original = (
+            "SELECT COUNT(*) AS gmv_daily FROM orders o "
+            "LEFT JOIN refunds r ON o.id = r.order_id "
+            "INNER JOIN channels c ON o.id = c.id"
+        )
+        reordered = (
+            "SELECT COUNT(*) AS gmv_daily FROM orders o "
+            "INNER JOIN channels c ON o.id = c.id "
+            "LEFT JOIN refunds r ON o.id = r.order_id"
+        )
+        write(self.sql, original)
+        path = self.root / "metriccontract.yaml"
+        contract, _ = init_from_path(self.sql, dialect="postgres", output_path=path)
+        optional = {JOIN_ORDER_KEY, JOIN_REPEATS_KEY, QUALIFY_KEY, SELECT_DISTINCT_KEY}
+        (metric,) = contract.metrics
+        assert metric.baseline is not None
+        fingerprint = metric.baseline.fingerprint
+        metric.baseline.fingerprint = fingerprint.model_copy(
+            update={
+                "extras": {
+                    key: value for key, value in fingerprint.extras.items() if key not in optional
+                }
+            }
+        )
+        write_contract_file(path, contract)
+        original_contract = path.read_bytes()
+        write(self.sql, reordered)
+
+        report = check_contract(path)
+        self.assertEqual(report.counts()["drift"], 1)
+        (item,) = report.items
+        assert item.diff is not None
+        self.assertEqual(
+            [(change.field, change.severity.value, change.before) for change in item.diff.changes],
+            [(f"extras.{JOIN_ORDER_KEY}", "warn", None)],
+        )
+        self.assertIn("旧基线未记录", item.diff.changes[0].message)
+        preview = accept_baselines(path, dry_run=True, reason="复核外连接顺序")
+        self.assertEqual([change.metric for change in preview.preview], ["gmv_daily"])
+        self.assertIn(
+            f"baseline.fingerprint.extras.{JOIN_ORDER_KEY}",
+            {field["field"] for field in preview.preview[0].fields},
+        )
+        self.assertEqual(path.read_bytes(), original_contract)
 
     def test_contract_without_paths_becomes_scan_issue(self) -> None:
         text = """

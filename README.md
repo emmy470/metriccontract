@@ -139,6 +139,8 @@ Categories=Development;
 
 The standalone desktop application supports `--config`, repeatable `--path`, and `--check-runtime`. If the GUI fails to start, Windows displays an error dialog. Diagnostic logs are written to `%LOCALAPPDATA%\metriccontract\startup-error.log` on Windows and to `$XDG_STATE_HOME/metriccontract/startup-error.log` (default `~/.local/state/metriccontract/startup-error.log`) on Linux.
 
+For release verification, `--self-test` runs the bundled desktop workflow (default contract generation, drift detail, preview writeback with local backup, and HTML export) through real Tk widgets without opening file dialogs.
+
 ### Building the standalone desktop app locally
 
 Build natively on the target operating system. The build machine needs x86_64, Python 3.11+, and working Tkinter. Ubuntu 22.04 ships Python 3.10 by default; provide a newer interpreter instead of replacing the system Python. For Linux, build on the oldest Ubuntu/glibc version in your support range and use a Tk build with Xft/Fontconfig (for example, `libtk8.6` on Ubuntu) so Chinese fonts render correctly.
@@ -544,8 +546,8 @@ dbt tests validate data quality; `metriccontract` verifies whether the metric de
 - **v0.8.0**: Detect drift in regular grouping, same-named columns across tables, subquery deduplication and row limiting, and named windows; support field-by-field read-only migration previews.
 - **v0.9.1**: Maintenance release hardening error handling and input validation without changing the public v1 interfaces.
 - **v0.9.0**: Stable-boundary release. Freezes CLI exit codes, JSON v1, Markdown/HTML structure, Action inputs/outputs, and contract v1; aligns full field values and diagnostics across CLI / GUI / HTML, verifies legacy v0.7.1 / v0.8.0 contracts, and completes release verification.
-- **Next**: SARIF / JUnit, GitLab CI / pre-commit.
-- **v1.0 candidate**: CSV/Parquet export and repository metric comparison, connecting "SQL definitions" with "result definitions".
+- **v1.0.0-rc.1**: Release candidate for the formal 1.0 gates. Adds outer-join order, repeated-join, top-level `DISTINCT`, and `QUALIFY` drift detection; reports cross-file unregistered same-alias metrics; extends the 10-dialect regression matrix; and verifies legacy v0.7.1–v0.9.x contracts and packaged desktop workflows.
+- **Next**: SARIF / JUnit, GitLab CI / pre-commit, and later re-evaluation of CSV/Parquet result comparison.
 
 ---
 
