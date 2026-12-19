@@ -26,23 +26,30 @@ jobs:
           $gui = Get-ChildItem dist/desktop/*-gui.exe
           $cli = Get-ChildItem dist/desktop/*.exe | Where-Object Name -NotLike '*-gui.exe'
           $process = Start-Process -FilePath $gui.FullName -ArgumentList '--check-runtime' -WindowStyle Hidden -Wait -PassThru
-          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          if ($process.ExitCode -ne 0) { Write-Error "GUI --check-runtime failed with $($process.ExitCode)"; exit 3 }
           $process = Start-Process -FilePath $gui.FullName -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
-          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          if ($process.ExitCode -ne 0) { Write-Error "GUI --self-test failed with $($process.ExitCode)"; exit 4 }
           & $cli.FullName check --config examples/demo-warehouse/metriccontract.yaml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $code = $LASTEXITCODE
+          Write-Output "demo check exit code: $code"
+          if ($code -ne 0) { exit 5 }
           $drift = Join-Path $env:RUNNER_TEMP 'metriccontract-drift'
           Remove-Item -Recurse -Force $drift -ErrorAction SilentlyContinue
           Copy-Item -Recurse examples/demo-warehouse $drift
           Copy-Item "$drift/drift/ads_gmv_daily.sql" "$drift/sql/ads_gmv_daily.sql" -Force
           & $cli.FullName check --config "$drift/metriccontract.yaml"
-          if ($LASTEXITCODE -ne 1) { exit 1 }
+          $code = $LASTEXITCODE
+          Write-Output "drift check exit code: $code"
+          if ($code -ne 1) { exit 6 }
           $broken = Join-Path $env:RUNNER_TEMP 'metriccontract-broken'
           Remove-Item -Recurse -Force $broken -ErrorAction SilentlyContinue
           Copy-Item -Recurse examples/demo-warehouse $broken
           Set-Content -Encoding utf8 "$broken/sql/ads_gmv_daily.sql" 'SELECT COUNT( FROM ;'
           & $cli.FullName check --config "$broken/metriccontract.yaml"
-          if ($LASTEXITCODE -ne 2) { exit 1 }
+          $code = $LASTEXITCODE
+          Write-Output "parse error check exit code: $code"
+          if ($code -ne 2) { exit 7 }
+          exit 0
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows-x86_64
