@@ -96,34 +96,34 @@ pipx install metriccontract
 # or
 uv tool install metriccontract
 
-# For the latest unreleased version:
+# For the latest development version:
 pipx install "git+https://github.com/emmy470/metriccontract.git"
 ```
 
 ### Standalone desktop app (no Python required)
 
-Download the application for your architecture from the [v0.9.1 release](https://github.com/emmy470/metriccontract/releases/tag/v0.9.1):
+Download the application for your architecture from the [v1.0.0 release](https://github.com/emmy470/metriccontract/releases/tag/v1.0.0):
 
 | Platform | Download | Usage |
 |---|---|---|
-| Windows x64 | [GUI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v0.9.1/metriccontract-0.9.1-windows-x86_64-gui.exe) | Opens without a console window |
-| Windows x64 | [CLI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v0.9.1/metriccontract-0.9.1-windows-x86_64.exe) | Runs in PowerShell/CMD; suitable for scripts and CI |
-| Linux x86_64 | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v0.9.1/metriccontract-0.9.1-linux-x86_64-gui.tar.gz) | A single executable after extraction; requires a graphical session |
+| Windows x64 | [GUI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-windows-x86_64-gui.exe) | Opens without a console window |
+| Windows x64 | [CLI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-windows-x86_64.exe) | Runs in PowerShell/CMD; suitable for scripts and CI |
+| Linux x86_64 | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-linux-x86_64-gui.tar.gz) | A single executable after extraction; requires a graphical session |
 
-Before running, download the [SHA-256 manifest](https://github.com/emmy470/metriccontract/releases/download/v0.9.1/SHA256SUMS.txt) from the release page. Windows binaries are unsigned. If SmartScreen reports an unknown publisher, verify the file hash before running it.
+Before running, download the [SHA-256 manifest](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/SHA256SUMS.txt) from the release page. Windows binaries are unsigned. If SmartScreen reports an unknown publisher, verify the file hash before running it.
 
 ```powershell
-Get-FileHash -Path .\metriccontract-0.9.1-windows-x86_64*.exe -Algorithm SHA256
-.\metriccontract-0.9.1-windows-x86_64.exe --version
-.\metriccontract-0.9.1-windows-x86_64.exe check --config metriccontract.yaml
+Get-FileHash -Path .\metriccontract-1.0.0-windows-x86_64*.exe -Algorithm SHA256
+.\metriccontract-1.0.0-windows-x86_64.exe --version
+.\metriccontract-1.0.0-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
 Linux requires a graphical session, glibc, and system graphics libraries. If Chinese fonts are missing, install `fonts-noto-cjk`. After downloading the archive and manifest into the same directory, run:
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS.txt
-tar -xzf metriccontract-0.9.1-linux-x86_64-gui.tar.gz
-./metriccontract-0.9.1-linux-x86_64-gui
+tar -xzf metriccontract-1.0.0-linux-x86_64-gui.tar.gz
+./metriccontract-1.0.0-linux-x86_64-gui
 ```
 
 To launch it from the application menu, save the following as `~/.local/share/applications/metriccontract.desktop`. Set `Exec` to the absolute path of the extracted executable; `Terminal=false` prevents a terminal window from opening.
@@ -132,7 +132,7 @@ To launch it from the application menu, save the following as `~/.local/share/ap
 [Desktop Entry]
 Type=Application
 Name=MetricContract
-Exec=/home/yourname/.local/bin/metriccontract-0.9.1-linux-x86_64-gui
+Exec=/home/yourname/.local/bin/metriccontract-1.0.0-linux-x86_64-gui
 Terminal=false
 Categories=Development;
 ```
@@ -425,7 +425,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-- uses: emmy470/metriccontract/action@v0.9.1
+      - uses: emmy470/metriccontract/action@v1.0.0
         with:
           config: metriccontract.yaml
           comment: true
@@ -439,7 +439,7 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-- uses: emmy470/metriccontract/action@v0.9.1
+  - uses: emmy470/metriccontract/action@v1.0.0
     with:
       changed: true
       base_ref: ${{ github.event.pull_request.base.sha }}
@@ -547,6 +547,7 @@ dbt tests validate data quality; `metriccontract` verifies whether the metric de
 - **v0.9.1**: Maintenance release hardening error handling and input validation without changing the public v1 interfaces.
 - **v0.9.0**: Stable-boundary release. Freezes CLI exit codes, JSON v1, Markdown/HTML structure, Action inputs/outputs, and contract v1; aligns full field values and diagnostics across CLI / GUI / HTML, verifies legacy v0.7.1 / v0.8.0 contracts, and completes release verification.
 - **v1.0.0-rc.1**: Release candidate for the formal 1.0 gates. Adds outer-join order, repeated-join, top-level `DISTINCT`, and `QUALIFY` drift detection; reports cross-file unregistered same-alias metrics; extends the 10-dialect regression matrix; and verifies legacy v0.7.1–v0.9.x contracts and packaged desktop workflows.
+- **v1.0.0**: First stable release, promoted from v1.0.0-rc.1 after the formal release-gate verification.
 - **Next**: SARIF / JUnit, GitLab CI / pre-commit, and later re-evaluation of CSV/Parquet result comparison.
 
 ---

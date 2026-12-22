@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "metriccontract"
-version = "1.0.0rc1"
+version = "1.0.0"
 description = "Unit tests for metric definitions: fingerprint SQL semantics and catch silent metric drift."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,7 +12,7 @@ license = { text = "Apache-2.0" }
 authors = [{ name = "emmy470" }]
 keywords = ["data-warehouse", "metrics", "sql", "data-governance", "semantic-diff"]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
   "Intended Audience :: Information Technology",
   "License :: OSI Approved :: Apache Software License",

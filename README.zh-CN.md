@@ -94,34 +94,34 @@ pipx install metriccontract
 # 或
 uv tool install metriccontract
 
-# 需要最新未发布版本时：
+# 需要最新开发版本时：
 pipx install "git+https://github.com/emmy470/metriccontract.git"
 ```
 
 ### 独立桌面版（免 Python）
 
-从 [v0.9.1 发布页](https://github.com/emmy470/metriccontract/releases/tag/v0.9.1)下载对应架构的应用：
+从 [v1.0.0 发布页](https://github.com/emmy470/metriccontract/releases/tag/v1.0.0)下载对应架构的应用：
 
 | 平台 | 下载 | 使用方式 |
 |---|---|---|
-| Windows x64 | [GUI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.9.1/metriccontract-0.9.1-windows-x86_64-gui.exe) | 打开时不弹出控制台 |
-| Windows x64 | [CLI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v0.9.1/metriccontract-0.9.1-windows-x86_64.exe) | 在 PowerShell/CMD 中运行，适合脚本和 CI |
-| Linux x86_64 | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v0.9.1/metriccontract-0.9.1-linux-x86_64-gui.tar.gz) | 解包后为单文件，需图形会话 |
+| Windows x64 | [GUI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-windows-x86_64-gui.exe) | 打开时不弹出控制台 |
+| Windows x64 | [CLI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-windows-x86_64.exe) | 在 PowerShell/CMD 中运行，适合脚本和 CI |
+| Linux x86_64 | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-linux-x86_64-gui.tar.gz) | 解包后为单文件，需图形会话 |
 
-运行前请从发布页下载 [SHA256 校验清单](https://github.com/emmy470/metriccontract/releases/download/v0.9.1/SHA256SUMS.txt)。Windows 文件未签名，若 SmartScreen 提示未知发布者，请核对文件哈希再运行。
+运行前请从发布页下载 [SHA256 校验清单](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/SHA256SUMS.txt)。Windows 文件未签名，若 SmartScreen 提示未知发布者，请核对文件哈希再运行。
 
 ```powershell
-Get-FileHash -Path .\metriccontract-0.9.1-windows-x86_64*.exe -Algorithm SHA256
-.\metriccontract-0.9.1-windows-x86_64.exe --version
-.\metriccontract-0.9.1-windows-x86_64.exe check --config metriccontract.yaml
+Get-FileHash -Path .\metriccontract-1.0.0-windows-x86_64*.exe -Algorithm SHA256
+.\metriccontract-1.0.0-windows-x86_64.exe --version
+.\metriccontract-1.0.0-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
 Linux 需要图形会话、glibc 和系统图形库。中文字体缺失时可安装 `fonts-noto-cjk`。下载归档和清单后，在同一目录运行：
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS.txt
-tar -xzf metriccontract-0.9.1-linux-x86_64-gui.tar.gz
-./metriccontract-0.9.1-linux-x86_64-gui
+tar -xzf metriccontract-1.0.0-linux-x86_64-gui.tar.gz
+./metriccontract-1.0.0-linux-x86_64-gui
 ```
 
 如需在应用菜单中启动，可在 `~/.local/share/applications/metriccontract.desktop` 保存以下内容。`Exec` 要填实际可执行文件的绝对路径；`Terminal=false` 不打开终端。
@@ -130,7 +130,7 @@ tar -xzf metriccontract-0.9.1-linux-x86_64-gui.tar.gz
 [Desktop Entry]
 Type=Application
 Name=MetricContract
-Exec=/home/yourname/.local/bin/metriccontract-0.9.1-linux-x86_64-gui
+Exec=/home/yourname/.local/bin/metriccontract-1.0.0-linux-x86_64-gui
 Terminal=false
 Categories=Development;
 ```
@@ -424,7 +424,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-- uses: emmy470/metriccontract/action@v0.9.1
+      - uses: emmy470/metriccontract/action@v1.0.0
         with:
           config: metriccontract.yaml
           comment: true
@@ -438,7 +438,7 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-- uses: emmy470/metriccontract/action@v0.9.1
+  - uses: emmy470/metriccontract/action@v1.0.0
     with:
       changed: true
       base_ref: ${{ github.event.pull_request.base.sha }}
@@ -546,6 +546,7 @@ dbt tests 验证数据质量；`metriccontract` 验证「指标定义本身是�
 - **v0.9.1**：维护版本，在不改变公开 v1 接口的前提下强化错误处理与输入校验。
 - **v0.9.0**：稳定边界版本。冻结 CLI 退出码、JSON v1、Markdown / HTML 结构、Action 输入输出与契约 v1；统一 CLI / GUI / HTML 的完整字段值与诊断；完成 v0.7.1 / v0.8.0 旧契约兼容和发布验收。
 - **v1.0.0-rc.1**：正式版门槛候选。补充外连接顺序、重复关联、顶层 `DISTINCT` 与 `QUALIFY` 漂移检测；报告跨文件同别名的未登记指标；扩展 10 种方言回归矩阵；完成 v0.7.1–v0.9.x 旧契约与双平台桌面打包流程验证。
+- **v1.0.0**：首个稳定版，基于完成正式版门槛验收的 v1.0.0-rc.1 发布。
 - **后续**：SARIF / JUnit、GitLab CI / pre-commit，以及后续再评估的 CSV/Parquet 结果口径比较。
 
 ---
