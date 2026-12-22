@@ -109,8 +109,10 @@ Download the application for your architecture from the [v1.0.0 release](https:/
 | Windows x64 | [GUI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-windows-x86_64-gui.exe) | Opens without a console window |
 | Windows x64 | [CLI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-windows-x86_64.exe) | Runs in PowerShell/CMD; suitable for scripts and CI |
 | Linux x86_64 | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-linux-x86_64-gui.tar.gz) | A single executable after extraction; requires a graphical session |
+| macOS arm64 (Apple Silicon) | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-macos-arm64-gui.tar.gz) | Extract and open `metriccontract.app`; requires a graphical session |
+| macOS x86_64 (Intel) | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-macos-x86_64-gui.tar.gz) | Extract and open `metriccontract.app`; requires a graphical session |
 
-Before running, download the [SHA-256 manifest](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/SHA256SUMS.txt) from the release page. Windows binaries are unsigned. If SmartScreen reports an unknown publisher, verify the file hash before running it.
+Before running, download the [SHA-256 manifest](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/SHA256SUMS.txt) from the release page. Windows and macOS binaries are unsigned, and macOS builds are not notarized. If SmartScreen or Gatekeeper reports an unknown publisher or developer, verify the file hash before running it.
 
 ```powershell
 Get-FileHash -Path .\metriccontract-1.0.0-windows-x86_64*.exe -Algorithm SHA256
@@ -137,20 +139,34 @@ Terminal=false
 Categories=Development;
 ```
 
-The standalone desktop application supports `--config`, repeatable `--path`, and `--check-runtime`. If the GUI fails to start, Windows displays an error dialog. Diagnostic logs are written to `%LOCALAPPDATA%\metriccontract\startup-error.log` on Windows and to `$XDG_STATE_HOME/metriccontract/startup-error.log` (default `~/.local/state/metriccontract/startup-error.log`) on Linux.
+macOS requires a graphical session. After downloading the archive for your Mac's architecture (`arm64` for Apple Silicon, `x86_64` for Intel) and the manifest into the same directory, compare the archive hash with the matching entry in `SHA256SUMS.txt`, then extract and open the app (the example uses `arm64`):
+
+```bash
+shasum -a 256 metriccontract-1.0.0-macos-arm64-gui.tar.gz
+tar -xzf metriccontract-1.0.0-macos-arm64-gui.tar.gz
+open metriccontract.app
+```
+
+If Gatekeeper blocks the unsigned app, right-click `metriccontract.app` and choose **Open**, or remove the quarantine attribute:
+
+```bash
+xattr -dr com.apple.quarantine metriccontract.app
+```
+
+The standalone desktop application supports `--config`, repeatable `--path`, and `--check-runtime`. If the GUI fails to start, Windows displays an error dialog. Diagnostic logs are written to `%LOCALAPPDATA%\metriccontract\startup-error.log` on Windows and to `$XDG_STATE_HOME/metriccontract/startup-error.log` (default `~/.local/state/metriccontract/startup-error.log`) on Linux and macOS.
 
 For release verification, `--self-test` runs the bundled desktop workflow (default contract generation, drift detail, preview writeback with local backup, and HTML export) through real Tk widgets without opening file dialogs.
 
 ### Building the standalone desktop app locally
 
-Build natively on the target operating system. The build machine needs x86_64, Python 3.11+, and working Tkinter. Ubuntu 22.04 ships Python 3.10 by default; provide a newer interpreter instead of replacing the system Python. For Linux, build on the oldest Ubuntu/glibc version in your support range and use a Tk build with Xft/Fontconfig (for example, `libtk8.6` on Ubuntu) so Chinese fonts render correctly.
+Build natively on the target operating system using the matching architecture (Windows/Linux: x86_64; macOS: arm64 or x86_64), Python 3.11+, and working Tkinter. Ubuntu 22.04 ships Python 3.10 by default; provide a newer interpreter instead of replacing the system Python. For Linux, build on the oldest Ubuntu/glibc version in your support range and use a Tk build with Xft/Fontconfig (for example, `libtk8.6` on Ubuntu) so Chinese fonts render correctly.
 
 ```bash
 python -m pip install -e ".[exe]"
 python scripts/build-desktop.py
 ```
 
-Executables and per-platform SHA-256 manifests are written to `dist/desktop/` by default. Existing files with the same names are not overwritten; use `--output-dir` to choose a new directory.
+Executables or archives (`metriccontract.app` for macOS) and per-platform SHA-256 manifests are written to `dist/desktop/` by default. Existing files with the same names are not overwritten; use `--output-dir` to choose a new directory.
 
 ### Developing from source
 

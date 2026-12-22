@@ -107,8 +107,10 @@ pipx install "git+https://github.com/emmy470/metriccontract.git"
 | Windows x64 | [GUI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-windows-x86_64-gui.exe) | 打开时不弹出控制台 |
 | Windows x64 | [CLI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-windows-x86_64.exe) | 在 PowerShell/CMD 中运行，适合脚本和 CI |
 | Linux x86_64 | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-linux-x86_64-gui.tar.gz) | 解包后为单文件，需图形会话 |
+| macOS arm64（Apple Silicon） | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-macos-arm64-gui.tar.gz) | 解包后打开 `metriccontract.app`，需图形会话 |
+| macOS x86_64（Intel） | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-macos-x86_64-gui.tar.gz) | 解包后打开 `metriccontract.app`，需图形会话 |
 
-运行前请从发布页下载 [SHA256 校验清单](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/SHA256SUMS.txt)。Windows 文件未签名，若 SmartScreen 提示未知发布者，请核对文件哈希再运行。
+运行前请从发布页下载 [SHA256 校验清单](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/SHA256SUMS.txt)。Windows 与 macOS 文件均未签名，macOS 构建也未经过公证；若 SmartScreen 或 Gatekeeper 提示未知发布者 / 开发者，请核对文件哈希再运行。
 
 ```powershell
 Get-FileHash -Path .\metriccontract-1.0.0-windows-x86_64*.exe -Algorithm SHA256
@@ -135,20 +137,34 @@ Terminal=false
 Categories=Development;
 ```
 
-独立桌面程序支持 `--config`、可重复的 `--path` 和 `--check-runtime`。图形启动失败时 Windows 会显示错误对话框；诊断日志位于 Windows 的 `%LOCALAPPDATA%\metriccontract\startup-error.log`，或 Linux 的 `$XDG_STATE_HOME/metriccontract/startup-error.log`（默认 `~/.local/state/metriccontract/startup-error.log`）。
+macOS 需要图形会话。请按 Mac 架构（Apple Silicon 为 `arm64`，Intel 为 `x86_64`）下载对应归档和校验清单到同一目录，将归档的 SHA256 与 `SHA256SUMS.txt` 中对应条目核对一致后，再解包并打开应用（以下以 `arm64` 为例）：
+
+```bash
+shasum -a 256 metriccontract-1.0.0-macos-arm64-gui.tar.gz
+tar -xzf metriccontract-1.0.0-macos-arm64-gui.tar.gz
+open metriccontract.app
+```
+
+未签名的应用若被 Gatekeeper 拦截，可右键 `metriccontract.app` 选择“打开”，或移除隔离属性：
+
+```bash
+xattr -dr com.apple.quarantine metriccontract.app
+```
+
+独立桌面程序支持 `--config`、可重复的 `--path` 和 `--check-runtime`。图形启动失败时 Windows 会显示错误对话框；诊断日志位于 Windows 的 `%LOCALAPPDATA%\metriccontract\startup-error.log`，或 Linux / macOS 的 `$XDG_STATE_HOME/metriccontract/startup-error.log`（默认 `~/.local/state/metriccontract/startup-error.log`）。
 
 发布验收时可用 `--self-test`：通过真实 Tk 组件自动走通默认契约生成、漂移详情、预览写回与本地备份、HTML 导出，不弹出文件选择对话框。
 
 ### 本地构建独立桌面版
 
-在目标系统上原生构建。构建机需 x86_64、Python 3.11+ 和可用的 Tkinter；Ubuntu 22.04 自带 Python 3.10，请另备较新解释器，不替换系统 Python。Linux 建议在目标范围内最老的 Ubuntu/glibc 上构建，并使用启用 Xft/Fontconfig 的 Tk（如 Ubuntu 的 `libtk8.6`），避免中文字体无法正确显示。
+在目标系统上按对应架构原生构建（Windows/Linux 为 x86_64；macOS 为 arm64 或 x86_64），需要 Python 3.11+ 和可用的 Tkinter；Ubuntu 22.04 自带 Python 3.10，请另备较新解释器，不替换系统 Python。Linux 建议在目标范围内最老的 Ubuntu/glibc 上构建，并使用启用 Xft/Fontconfig 的 Tk（如 Ubuntu 的 `libtk8.6`），避免中文字体无法正确显示。
 
 ```bash
 python -m pip install -e ".[exe]"
 python scripts/build-desktop.py
 ```
 
-可执行文件和分平台 SHA256 清单默认保存在 `dist/desktop/`。已有同名文件时不会覆盖；可用 `--output-dir` 指定新目录。
+可执行文件或归档（macOS 为 `metriccontract.app`）和分平台 SHA256 清单默认保存在 `dist/desktop/`。已有同名文件时不会覆盖；可用 `--output-dir` 指定新目录。
 
 ### 从源码开发
 

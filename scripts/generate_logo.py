@@ -1,4 +1,4 @@
-"""Generate the metriccontract mark and Windows icon assets."""
+"""Generate the metriccontract mark and platform icon assets."""
 
 from __future__ import annotations
 
@@ -118,6 +118,7 @@ def main() -> None:
     icon_sizes = [(size, size) for size in (16, 24, 32, 48, 64, 128, 256)]
     mark.save(package_asset_dir / "metriccontract.ico", format="ICO", sizes=icon_sizes)
     mark.save(packaging_dir / "metriccontract.ico", format="ICO", sizes=icon_sizes)
+    mark.save(packaging_dir / "metriccontract.icns", format="ICNS")
 
 
 if __name__ == "__main__":

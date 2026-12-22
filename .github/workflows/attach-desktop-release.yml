@@ -70,10 +70,12 @@ jobs:
           windows_gui="metriccontract-$version-windows-x86_64-gui.exe"
           windows_cli="metriccontract-$version-windows-x86_64.exe"
           linux_gui="metriccontract-$version-linux-x86_64-gui"
+          macos_arm64_gui="metriccontract-$version-macos-arm64-gui"
+          macos_x86_64_gui="metriccontract-$version-macos-x86_64-gui"
           windows_manifest=SHA256SUMS-windows-x86_64.txt
           artifacts=$(gh api "$repo/actions/runs/$BUILD_RUN/artifacts?per_page=100")
-          for platform in windows linux; do
-            artifact=$(jq -cer --arg name "desktop-$platform-x86_64" '
+          for platform in windows-x86_64 linux-x86_64 macos-arm64 macos-x86_64; do
+            artifact=$(jq -cer --arg name "desktop-$platform" '
               [.artifacts[] | select(.name == $name and (.expired | not))] | select(length == 1) | .[0]' <<< "$artifacts")
             artifact_id=$(jq -r '.id' <<< "$artifact")
             checksum=$(jq -r '.digest' <<< "$artifact")
@@ -83,17 +85,38 @@ jobs:
               "https://api.github.com/$repo/actions/artifacts/$artifact_id/zip"
             printf '%s  %s\n' "${checksum#sha256:}" "$platform.zip" | sha256sum --check -
           done
-          [[ $(unzip -Z1 windows.zip | sort) == "$(printf '%s\n' "$windows_gui" "$windows_cli" "$windows_manifest" | sort)" ]]
-          [[ $(unzip -Z1 linux.zip) == "$linux_gui.tar.gz" ]]
-          unzip -q windows.zip
-          unzip -q linux.zip
+          [[ $(unzip -Z1 windows-x86_64.zip | sort) == "$(printf '%s\n' "$windows_gui" "$windows_cli" "$windows_manifest" | sort)" ]]
+          [[ $(unzip -Z1 linux-x86_64.zip) == "$linux_gui.tar.gz" ]]
+          [[ $(unzip -Z1 macos-arm64.zip) == "$macos_arm64_gui.tar.gz" ]]
+          [[ $(unzip -Z1 macos-x86_64.zip) == "$macos_x86_64_gui.tar.gz" ]]
+          unzip -q windows-x86_64.zip
+          unzip -q linux-x86_64.zip
+          mkdir macos-arm64 macos-x86_64
+          unzip -q macos-arm64.zip -d macos-arm64
+          unzip -q macos-x86_64.zip -d macos-x86_64
           sha256sum "$windows_gui" "$windows_cli" | cmp - <(tr -d '\r' < "$windows_manifest")
           [[ $(tar -tzf "$linux_gui.tar.gz") == "$linux_gui" ]]
-          sha256sum "$windows_gui" "$windows_cli" "$linux_gui.tar.gz" > SHA256SUMS.txt
+          for pair in "macos-arm64:$macos_arm64_gui" "macos-x86_64:$macos_x86_64_gui"; do
+            dir=${pair%%:*}
+            archive=${pair#*:}.tar.gz
+            members="$dir.members"
+            tar -tzf "$dir/$archive" > "$members"
+            if grep -Eq '^/|(^|/)\.\.(/|$)' "$members"; then
+              echo "Unsafe macOS archive member path in $dir/$archive" >&2
+              exit 1
+            fi
+            grep -qx 'metriccontract.app/Contents/MacOS/metriccontract-gui' "$members"
+            grep -qx 'metriccontract.app/Contents/Info.plist' "$members"
+            tar -xzf "$dir/$archive" -C "$dir"
+            test -d "$dir/metriccontract.app"
+            test -x "$dir/metriccontract.app/Contents/MacOS/metriccontract-gui"
+            test -f "$dir/metriccontract.app/Contents/Info.plist"
+          done
+          sha256sum "$windows_gui" "$windows_cli" "$linux_gui.tar.gz" "$macos_arm64_gui.tar.gz" "$macos_x86_64_gui.tar.gz" > SHA256SUMS.txt
 
           before=$(gh api "$repo/releases/$RELEASE_ID")
           jq -e --argjson prerelease "$PRERELEASE" '.draft and .prerelease == $prerelease' <<< "$before" >/dev/null
-          for file in "$windows_gui" "$windows_cli" "$linux_gui.tar.gz" SHA256SUMS.txt; do
+          for file in "$windows_gui" "$windows_cli" "$linux_gui.tar.gz" "$macos_arm64_gui.tar.gz" "$macos_x86_64_gui.tar.gz" SHA256SUMS.txt; do
             sha=$(sha256sum "$file" | cut -d' ' -f1)
             size=$(stat -c '%s' "$file")
             asset=$(jq -c --arg name "$file" '.assets[] | select(.name == $name)' <<< "$before")
