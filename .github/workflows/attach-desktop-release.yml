@@ -111,6 +111,7 @@ jobs:
             test -d "$dir/metriccontract.app"
             test -x "$dir/metriccontract.app/Contents/MacOS/metriccontract-gui"
             test -f "$dir/metriccontract.app/Contents/Info.plist"
+            mv "$dir/$archive" "$archive"
           done
           sha256sum "$windows_gui" "$windows_cli" "$linux_gui.tar.gz" "$macos_arm64_gui.tar.gz" "$macos_x86_64_gui.tar.gz" > SHA256SUMS.txt
 
