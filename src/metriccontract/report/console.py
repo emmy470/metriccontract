@@ -21,7 +21,7 @@ def _plain(report: CheckReport) -> str:
     notice = incomplete_notice(report)
     if notice:
         lines.append(notice)
-    if not rows and not notice:
+    if report.items and not rows and not notice:
         lines.append("OK: 未发现口径漂移")
     for row in rows:
         lines.append(
@@ -35,9 +35,7 @@ def _plain(report: CheckReport) -> str:
         lines.append("")
         lines.append("扫描问题:")
         for issue in issue_rows:
-            lines.append(
-                f"- {issue['source']}:{issue['line']} [{issue['severity']}] {issue['message']}"
-            )
+            lines.append(f"- {issue['location']} [{issue['severity']}] {issue['message']}")
     if report.excluded_metrics:
         lines.append("排除指标: " + ", ".join(report.excluded_metrics))
     return "\n".join(lines) + "\n"
@@ -68,7 +66,7 @@ def render_text(report: CheckReport, *, ci: bool = False) -> str:
     notice = incomplete_notice(report)
     if notice:
         console.print(notice)
-    if not rows and not notice:
+    if report.items and not rows and not notice:
         console.print("[green]OK: 未发现口径漂移[/green]")
     if rows:
         table = Table(show_header=True, header_style="bold", box=None)
@@ -103,10 +101,9 @@ def render_text(report: CheckReport, *, ci: bool = False) -> str:
         console.print("\n[bold]扫描问题[/bold]")
         for issue in issue_rows:
             severity = str(issue["severity"])
-            color = "red" if severity == "ERROR" else "yellow"
+            color = {"ERROR": "red", "WARN": "yellow", "INFO": "cyan"}[severity]
             console.print(
-                f"[{color}]{severity}[/{color}] {escape(str(issue['source']))}:"
-                f"{issue['line']} {escape(str(issue['message']))}"
+                f"[{color}]{severity}[/{color}] {escape(issue['location'])} {escape(issue['message'])}"
             )
     if report.excluded_metrics:
         console.print("排除指标: " + ", ".join(report.excluded_metrics), markup=False)

@@ -7,7 +7,15 @@ from unittest import mock
 
 from metriccontract.cli import _cmd_gui, main
 
-from .helpers import clean_git_environment, remove_scratch, run_cli, scratch_dir, write
+from .helpers import (
+    clean_git_environment,
+    commit_all,
+    init_git_repo,
+    remove_scratch,
+    run_cli,
+    scratch_dir,
+    write,
+)
 
 GMV_SQL = """
 SELECT
@@ -646,6 +654,57 @@ class CliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("检查不完整", result.stdout)
         self.assertNotIn("OK:", result.stdout)
+
+    def test_changed_invalid_path_blocks_check_report_and_accept(self) -> None:
+        self._init()
+        init_git_repo(self.root)
+        commit_all(self.root)
+        config = self.root / "metriccontract.yaml"
+        original = config.read_bytes()
+        for invalid in ("typo.sql", "sql/missing*.sql", "metriccontract.yaml"):
+            with self.subTest(path=invalid):
+                args = ["--changed", "--path", invalid]
+                result = run_cli(
+                    ["check", *args, "--fail-on", "never", "--format", "json"], cwd=self.root
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["version"], 1)
+                self.assertTrue(payload["summary"]["has_error"])
+                self.assertEqual(payload["summary"]["scanned_files"], 0)
+                self.assertEqual(payload["scan_issues"][0]["severity"], "error")
+                self.assertIn(invalid.split("/")[-1], payload["scan_issues"][0]["message"])
+
+        args = ["--changed", "--base-ref", "HEAD", "--path", "sql/typo*.sql"]
+        result = run_cli(["report", *args, "--out", "reports"], cwd=self.root)
+        self.assertEqual(result.returncode, 2)
+        report = (self.root / "reports" / "metriccontract-report.md").read_text(encoding="utf-8")
+        self.assertIn("检查不完整", report)
+        self.assertIn("typo*.sql", report)
+        self.assertNotIn("✅ 未发现口径漂移", report)
+
+        write(self.sql, GMV_SQL.replace("paid_amount", "order_amount"))
+        for options in (["--dry-run", "--format", "json"], ["--metric", "gmv_*"]):
+            with self.subTest(options=options):
+                result = run_cli(["accept", *args, *options], cwd=self.root)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("typo*.sql", result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(config.read_bytes(), original)
+
+    def test_changed_blank_filters_cannot_expand_write_scope(self) -> None:
+        self._init()
+        init_git_repo(self.root)
+        commit_all(self.root)
+        config = self.root / "metriccontract.yaml"
+        original = config.read_bytes()
+        write(self.sql, GMV_SQL.replace("paid_amount", "order_amount"))
+        for option in ("--path", "--metric", "--base-ref"):
+            with self.subTest(option=option):
+                result = run_cli(["accept", "--changed", option, ""], cwd=self.root)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(option, result.stderr)
+                self.assertEqual(config.read_bytes(), original)
 
     def test_ambiguous_match_is_not_a_successful_never_gate(self) -> None:
         write(self.sql, GMV_SQL + GMV_SQL.replace("paid_amount", "order_amount"))

@@ -45,6 +45,8 @@ jobs:
             jq -e '[.[][] | select(.body | contains("<!-- metriccontract-report -->"))] as $m
               | ($m | length) == 1
                 and ($m[0].body | contains("未发现口径漂移"))' "$RUNNER_TEMP/comments.json"
+            jq -r '.[][] | select(.body | contains("<!-- metriccontract-report -->"))
+              | "REPORT_COMMENT_ID=\(.id)"' "$RUNNER_TEMP/comments.json" >> "$GITHUB_ENV"
           fi
 
       - name: Prepare drift scenario
@@ -128,6 +130,58 @@ jobs:
               | ($m | length) == 1
                 and ($m[0].body | contains("检查不完整"))
                 and (($m[0].body | contains("未发现口径漂移")) | not)' "$RUNNER_TEMP/comments.json"
+          fi
+
+      - name: Invalid incremental scope cannot pass with fail_on never
+        id: invalid_scope
+        continue-on-error: true
+        uses: ./action
+        with:
+          config: examples/demo-warehouse/metriccontract.yaml
+          path: examples/demo-warehouse/sql/mistyped*.sql
+          changed: true
+          base_ref: ${{ github.sha }}
+          fail_on: never
+          comment: true
+
+      - name: Assert scope error and original comment
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.invalid_scope.outcome }}
+          EXIT_CODE: ${{ steps.invalid_scope.outputs.exit-code }}
+          REPORT: ${{ steps.invalid_scope.outputs.report-path }}
+        run: |
+          set -euo pipefail
+          test "$OUTCOME" = failure
+          test "$EXIT_CODE" = 2
+          grep -Fq 'ERROR' "$REPORT"
+          grep -Fq 'mistyped*.sql' "$REPORT"
+          if [ "$SAME_REPO_PR" = true ]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/$REPORT_COMMENT_ID" --jq .body)" = "$(cat "$REPORT")"
+          fi
+
+      - name: Valid incremental scope with no SQL changes
+        id: unchanged
+        uses: ./action
+        with:
+          config: examples/demo-warehouse/metriccontract.yaml
+          path: examples/demo-warehouse/sql/**/*.sql
+          changed: true
+          base_ref: ${{ github.sha }}
+          comment: true
+
+      - name: Assert no-change notice and original comment
+        shell: bash
+        env:
+          EXIT_CODE: ${{ steps.unchanged.outputs.exit-code }}
+          REPORT: ${{ steps.unchanged.outputs.report-path }}
+        run: |
+          set -euo pipefail
+          test "$EXIT_CODE" = 0
+          grep -Fq '本次检查范围内没有变更的 SQL 文件' "$REPORT"
+          if grep -Eq 'ERROR|未发现口径漂移|检查不完整' "$REPORT"; then exit 1; fi
+          if [ "$SAME_REPO_PR" = true ]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/$REPORT_COMMENT_ID" --jq .body)" = "$(cat "$REPORT")"
           fi
 
   incremental-and-thresholds:

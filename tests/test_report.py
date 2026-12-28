@@ -4,7 +4,7 @@ import json
 import unittest
 
 from metriccontract.diff.engine import compare_fingerprints
-from metriccontract.models import CheckItem, CheckReport, MetricFingerprint
+from metriccontract.models import CheckItem, CheckReport, MetricFingerprint, ScanIssue
 from metriccontract.report import (
     render_html,
     render_json,
@@ -38,6 +38,21 @@ def sample_report() -> CheckReport:
 
 
 class ReportTest(unittest.TestCase):
+    def test_empty_incremental_scope_shows_reason_without_claiming_a_check(self) -> None:
+        message = "本次检查范围内没有变更的 SQL 文件"
+        report = CheckReport(
+            scan_issues=[ScanIssue(source="sql", line=0, severity="info", message=message)]
+        )
+        for renderer in (render_text, render_markdown, render_html):
+            with self.subTest(renderer=renderer.__name__):
+                output = renderer(report)
+                self.assertIn(message, output)
+                self.assertNotIn("sql:0", output)
+                self.assertNotIn("未发现已登记指标", output)
+                self.assertNotIn("未发现口径漂移", output)
+                self.assertNotIn("未发现字段级口径漂移", output)
+                self.assertNotIn("检查不完整", output)
+
     def test_incomplete_reports_do_not_show_all_clear(self) -> None:
         report = CheckReport(
             items=[

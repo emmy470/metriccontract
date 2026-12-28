@@ -49,6 +49,8 @@ def changed_paths(
     deleted SQL file must still be reported as missing.
     """
 
+    if base_ref is not None and not base_ref.strip():
+        raise ChangeError("--base-ref 不能为空")
     root = repository_root(base_dir)
     names: set[str] = set()
     if base_ref:

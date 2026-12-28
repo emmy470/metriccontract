@@ -9,6 +9,7 @@ import hashlib
 import os
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 
 from ..errors import ScanError
@@ -61,6 +62,30 @@ def _iter_directory_sql(directory: Path) -> Iterable[Path]:
                 yield Path(dirpath) / filename
 
 
+def in_sql_scope(path: Path, pattern: Path) -> bool:
+    """Match an absolute source, including a deleted file, against a file, directory or glob."""
+
+    if path.is_relative_to(pattern):
+        return True
+    if not glob.has_magic(str(pattern)) or pattern.exists():
+        return False
+
+    @cache
+    def matches(parts: tuple[str, ...], tokens: tuple[str, ...]) -> bool:
+        if not tokens:
+            return True
+        token = tokens[0]
+        if token == "**" and matches(parts, tokens[1:]):
+            return True
+        if not parts or (parts[0].startswith(".") and not token.startswith(".")):
+            return False
+        if token == "**":
+            return matches(parts[1:], tokens)
+        return fnmatch.fnmatch(parts[0], token) and matches(parts[1:], tokens[1:])
+
+    return matches(path.parts, pattern.parts)
+
+
 def path_matches_patterns(
     path: str | Path,
     patterns: Iterable[str],
@@ -110,7 +135,7 @@ def expand_sql_paths(
             found.update(_iter_directory_sql(candidate))
         elif candidate.is_file() and candidate.suffix.lower() == ".sql":
             found.add(candidate)
-        elif any(char in raw for char in "*?[]"):
+        elif glob.has_magic(raw):
             for match in glob.glob(str(candidate), recursive=True):
                 path = Path(match)
                 if path.is_dir():

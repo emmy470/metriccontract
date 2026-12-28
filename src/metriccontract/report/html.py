@@ -84,16 +84,16 @@ def render_html(report: CheckReport, *, title: str = "metriccontract report") ->
         for row in rows
     )
     if not table_rows:
-        message = "已判定项无字段变更" if notice else "✅ 未发现字段级口径漂移"
+        message = "已判定项无字段变更" if notice or not status_rows else "✅ 未发现字段级口径漂移"
         table_rows = f"<tr><td colspan='6'>{message}</td></tr>"
     if not metric_rows:
-        metric_rows = "<tr><td colspan='6' class='ok'>未发现已登记指标</td></tr>"
+        metric_rows = "<tr><td colspan='6'>本次范围内没有待检查的指标</td></tr>"
     issues = ""
     if issues_rows:
         issues = (
             "<h2>扫描问题</h2><ul>"
             + "".join(
-                f"<li><code>{html.escape(str(issue['source']))}:{issue['line']}</code> "
+                f"<li><code>{html.escape(issue['location'])}</code> "
                 f"<b>{html.escape(str(issue['severity']))}</b> "
                 f"{html.escape(str(issue['message']))}</li>"
                 for issue in issues_rows

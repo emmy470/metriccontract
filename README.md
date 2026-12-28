@@ -102,30 +102,30 @@ pipx install "git+https://github.com/emmy470/metriccontract.git"
 
 ### Standalone desktop app (no Python required)
 
-Download the application for your architecture from the [v1.0.0 release](https://github.com/emmy470/metriccontract/releases/tag/v1.0.0):
+Download the application for your architecture from the [v1.0.1 release](https://github.com/emmy470/metriccontract/releases/tag/v1.0.1):
 
 | Platform | Download | Usage |
 |---|---|---|
-| Windows x64 | [GUI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-windows-x86_64-gui.exe) | Opens without a console window |
-| Windows x64 | [CLI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-windows-x86_64.exe) | Runs in PowerShell/CMD; suitable for scripts and CI |
-| Linux x86_64 | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-linux-x86_64-gui.tar.gz) | A single executable after extraction; requires a graphical session |
-| macOS arm64 (Apple Silicon) | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-macos-arm64-gui.tar.gz) | Extract and open `metriccontract.app`; requires a graphical session |
-| macOS x86_64 (Intel) | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-macos-x86_64-gui.tar.gz) | Extract and open `metriccontract.app`; requires a graphical session |
+| Windows x64 | [GUI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/metriccontract-1.0.1-windows-x86_64-gui.exe) | Opens without a console window |
+| Windows x64 | [CLI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/metriccontract-1.0.1-windows-x86_64.exe) | Runs in PowerShell/CMD; suitable for scripts and CI |
+| Linux x86_64 | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/metriccontract-1.0.1-linux-x86_64-gui.tar.gz) | A single executable after extraction; requires a graphical session |
+| macOS arm64 (Apple Silicon) | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/metriccontract-1.0.1-macos-arm64-gui.tar.gz) | Extract and open `metriccontract.app`; requires a graphical session |
+| macOS x86_64 (Intel) | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/metriccontract-1.0.1-macos-x86_64-gui.tar.gz) | Extract and open `metriccontract.app`; requires a graphical session |
 
-Before running, download the [SHA-256 manifest](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/SHA256SUMS.txt) from the release page. Windows and macOS binaries are unsigned, and macOS builds are not notarized. If SmartScreen or Gatekeeper reports an unknown publisher or developer, verify the file hash before running it.
+Before running, download the [SHA-256 manifest](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/SHA256SUMS.txt) from the release page. Windows and macOS binaries are unsigned, and macOS builds are not notarized. If SmartScreen or Gatekeeper reports an unknown publisher or developer, verify the file hash before running it.
 
 ```powershell
-Get-FileHash -Path .\metriccontract-1.0.0-windows-x86_64*.exe -Algorithm SHA256
-.\metriccontract-1.0.0-windows-x86_64.exe --version
-.\metriccontract-1.0.0-windows-x86_64.exe check --config metriccontract.yaml
+Get-FileHash -Path .\metriccontract-1.0.1-windows-x86_64*.exe -Algorithm SHA256
+.\metriccontract-1.0.1-windows-x86_64.exe --version
+.\metriccontract-1.0.1-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
 Linux requires a graphical session, glibc, and system graphics libraries. If Chinese fonts are missing, install `fonts-noto-cjk`. After downloading the archive and manifest into the same directory, run:
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS.txt
-tar -xzf metriccontract-1.0.0-linux-x86_64-gui.tar.gz
-./metriccontract-1.0.0-linux-x86_64-gui
+tar -xzf metriccontract-1.0.1-linux-x86_64-gui.tar.gz
+./metriccontract-1.0.1-linux-x86_64-gui
 ```
 
 To launch it from the application menu, save the following as `~/.local/share/applications/metriccontract.desktop`. Set `Exec` to the absolute path of the extracted executable; `Terminal=false` prevents a terminal window from opening.
@@ -134,7 +134,7 @@ To launch it from the application menu, save the following as `~/.local/share/ap
 [Desktop Entry]
 Type=Application
 Name=MetricContract
-Exec=/home/yourname/.local/bin/metriccontract-1.0.0-linux-x86_64-gui
+Exec=/home/yourname/.local/bin/metriccontract-1.0.1-linux-x86_64-gui
 Terminal=false
 Categories=Development;
 ```
@@ -142,8 +142,8 @@ Categories=Development;
 macOS requires a graphical session. After downloading the archive for your Mac's architecture (`arm64` for Apple Silicon, `x86_64` for Intel) and the manifest into the same directory, compare the archive hash with the matching entry in `SHA256SUMS.txt`, then extract and open the app (the example uses `arm64`):
 
 ```bash
-shasum -a 256 metriccontract-1.0.0-macos-arm64-gui.tar.gz
-tar -xzf metriccontract-1.0.0-macos-arm64-gui.tar.gz
+shasum -a 256 metriccontract-1.0.1-macos-arm64-gui.tar.gz
+tar -xzf metriccontract-1.0.1-macos-arm64-gui.tar.gz
 open metriccontract.app
 ```
 
@@ -234,11 +234,17 @@ metriccontract check --changed
 
 # CI / PR: compare with the target branch
 metriccontract check --changed --base-ref origin/main
+
+# From the repository root, limit the demo to SQL changes under sql/
+metriccontract check --config examples/demo-warehouse/metriccontract.yaml \
+  --changed --path "examples/demo-warehouse/sql/**/*.sql"
 ```
 
-`--base-ref` must be used with `--changed`. Deleted SQL files are still considered, and their metrics are reported as `missing`. When no SQL changed, zero files are scanned and the command passes.
+`--changed` compares the working tree with `HEAD` by default. Use `--base-ref` together with `--changed` to select a different base. The check includes untracked SQL files and reports metrics from deleted sources as `missing`. When a valid scope has zero SQL changes, `check` and `report` return `0` with an informational message.
 
-Use `--path` to scan only the specified files or directories. Metrics outside that scope are marked `unscanned` and count as neither passing nor missing; the exit code reflects only changes and errors in scope. A metric with a configured `source` is not replaced by a same-named metric from another file. After moving an implementation file, confirm and update `source`.
+`--path` accepts a SQL file, directory, or quoted glob relative to the working directory. Metrics outside the selected scope are marked `unscanned`. After moving an implementation file, confirm and update its `source` so the check uses the intended file even when another file defines the same metric.
+
+In v1.0.1, `check`, `report` and `accept` validate the scope before filtering Git changes. The path or glob must match an existing SQL file or a SQL file deleted in the Git diff. An invalid scope returns `2` even with `--fail-on never`. Both `accept --dry-run` and `accept` stop before updating the baseline.
 
 Exit codes:
 
@@ -441,7 +447,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: emmy470/metriccontract/action@v1.0.0
+      - uses: emmy470/metriccontract/action@v1.0.1
         with:
           config: metriccontract.yaml
           comment: true
@@ -455,7 +461,7 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-  - uses: emmy470/metriccontract/action@v1.0.0
+  - uses: emmy470/metriccontract/action@v1.0.1
     with:
       changed: true
       base_ref: ${{ github.event.pull_request.base.sha }}
@@ -564,6 +570,7 @@ dbt tests validate data quality; `metriccontract` verifies whether the metric de
 - **v0.9.0**: Stable-boundary release. Freezes CLI exit codes, JSON v1, Markdown/HTML structure, Action inputs/outputs, and contract v1; aligns full field values and diagnostics across CLI / GUI / HTML, verifies legacy v0.7.1 / v0.8.0 contracts, and completes release verification.
 - **v1.0.0-rc.1**: Release candidate for the formal 1.0 gates. Adds outer-join order, repeated-join, top-level `DISTINCT`, and `QUALIFY` drift detection; reports cross-file unregistered same-alias metrics; extends the 10-dialect regression matrix; and verifies legacy v0.7.1–v0.9.x contracts and packaged desktop workflows.
 - **v1.0.0**: First stable release, promoted from v1.0.0-rc.1 after the formal release-gate verification.
+- **v1.0.1**: Distinguish invalid scan paths from unchanged SQL, track deleted sources in globs, and reject blank filters before updating baselines.
 - **Next**: SARIF / JUnit, GitLab CI / pre-commit, and later re-evaluation of CSV/Parquet result comparison.
 
 ---

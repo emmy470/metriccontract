@@ -26,11 +26,12 @@ from .models import CheckItem, CheckReport, MetricDiff
 from .report import render_html, render_json, render_markdown, render_text
 
 
-def _add_changed_options(parser: argparse.ArgumentParser) -> None:
+def _add_scan_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--path", help="指定 SQL 文件、目录或 glob，未匹配有效 SQL 时返回 2")
     parser.add_argument(
         "--changed",
         action="store_true",
-        help="只处理 Git 变更文件；默认比较工作区与 HEAD",
+        help="只处理范围内的 Git 变更，含删除和未跟踪的 SQL，默认与 HEAD 比较",
     )
     parser.add_argument(
         "--base-ref",
@@ -59,7 +60,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     check_parser = subparsers.add_parser("check", help="按契约检查当前 SQL 口径")
     check_parser.add_argument("--config", default="metriccontract.yaml", help="契约文件")
-    check_parser.add_argument("--path", default=None, help="覆盖扫描路径")
+    _add_scan_options(check_parser)
     check_parser.add_argument("--ci", action="store_true", help="适合 CI 的无色输出")
     check_parser.add_argument(
         "--format",
@@ -73,11 +74,10 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="退出码触发等级；默认读取契约 fail_on",
     )
-    _add_changed_options(check_parser)
 
     accept_parser = subparsers.add_parser("accept", help="将当前 SQL 指纹写回基线")
     accept_parser.add_argument("--config", default="metriccontract.yaml", help="契约文件")
-    accept_parser.add_argument("--path", default=None, help="覆盖扫描路径")
+    _add_scan_options(accept_parser)
     accept_parser.add_argument(
         "--metric",
         action="append",
@@ -93,7 +93,6 @@ def _build_parser() -> argparse.ArgumentParser:
     accept_parser.add_argument(
         "--format", choices=("text", "json"), default="text", help="JSON 字段预览仅用于 --dry-run"
     )
-    _add_changed_options(accept_parser)
 
     gui_parser = subparsers.add_parser("gui", help="启动单窗口可视化检查与基线确认")
     gui_parser.add_argument("--config", default="metriccontract.yaml", help="契约文件")
@@ -128,7 +127,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     report_parser = subparsers.add_parser("report", help="生成 Markdown/HTML 报告")
     report_parser.add_argument("--config", default="metriccontract.yaml", help="契约文件")
-    report_parser.add_argument("--path", default=None, help="覆盖扫描路径")
+    _add_scan_options(report_parser)
     report_parser.add_argument("--out", default="metriccontract-reports", help="输出目录")
     report_parser.add_argument("--format", choices=("md", "html"), default="md")
     report_parser.add_argument(
@@ -137,7 +136,6 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="退出码触发等级",
     )
-    _add_changed_options(report_parser)
     return parser
 
 
@@ -260,7 +258,7 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
-    if args.base_ref and not args.changed:
+    if args.base_ref is not None and not args.changed:
         print("错误: --base-ref 需要与 --changed 一起使用", file=sys.stderr)
         return EXIT_CONFIG_ERROR
     try:
@@ -294,7 +292,7 @@ def _cmd_diff(args: argparse.Namespace) -> int:
 
 
 def _cmd_report(args: argparse.Namespace) -> int:
-    if args.base_ref and not args.changed:
+    if args.base_ref is not None and not args.changed:
         print("错误: --base-ref 需要与 --changed 一起使用", file=sys.stderr)
         return EXIT_CONFIG_ERROR
     try:
@@ -325,7 +323,7 @@ def _cmd_accept(args: argparse.Namespace) -> int:
     if args.format == "json" and not args.dry_run:
         print("错误: accept --format json 需要与 --dry-run 一起使用", file=sys.stderr)
         return EXIT_CONFIG_ERROR
-    if args.base_ref and not args.changed:
+    if args.base_ref is not None and not args.changed:
         print("错误: --base-ref 需要与 --changed 一起使用", file=sys.stderr)
         return EXIT_CONFIG_ERROR
     try:
