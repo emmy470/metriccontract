@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: emmy470/metriccontract/action@v1.0.0
+      - uses: emmy470/metriccontract/action@v1.0.1
         with:
           config: metriccontract.yaml
           comment: true
@@ -38,14 +38,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: emmy470/metriccontract/action@v1.0.0
+      - uses: emmy470/metriccontract/action@v1.0.1
         with:
           config: metriccontract.yaml
           changed: true
           base_ref: ${{ github.event.pull_request.base.sha }}
 ```
 
-`fetch-depth: 0` 必须保留；浅克隆可能找不到 base SHA。PR 中删除的 SQL 会继续用于判定 `missing`，没有 SQL 变更时扫描 0 个文件并正常通过。
+`fetch-depth: 0` 必须保留；浅克隆可能找不到 base SHA。启用增量检查时：
+
+- 有效范围内没有 SQL 变更时，返回 `0`，报告用 `INFO` 说明没有变更，不显示“未发现口径漂移”。
+- `path` 可以是 SQL 文件、目录或 glob。删除的 SQL 仍参与范围匹配，已登记的来源可判为 `missing`。
+- 若范围既未命中现有 SQL，也未命中本次删除的 SQL，则返回 `2`。即使设置 `fail_on: never`，也不会放过输入错误。
 
 ## 输入
 

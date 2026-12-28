@@ -56,7 +56,7 @@ def render_markdown(report: CheckReport, *, marker: bool = True) -> str:
                 )
             )
     else:
-        lines.append("未发现已登记指标。")
+        lines.append("本次范围内没有待检查的指标。")
     lines.append("")
 
     lines.extend(("### 字段级差异", ""))
@@ -74,7 +74,7 @@ def render_markdown(report: CheckReport, *, marker: bool = True) -> str:
                     message=_escape(change_row["message"]),
                 )
             )
-    elif notice:
+    elif notice or not status_rows:
         lines.append("已判定项无字段变更。")
     else:
         lines.append("✅ 未发现口径漂移。")
@@ -87,11 +87,8 @@ def render_markdown(report: CheckReport, *, marker: bool = True) -> str:
         lines.append("")
         lines.append("### 扫描问题")
         for issue in issue_rows:
-            location = (
-                f"{issue['source']}:{issue['line']}" if issue["line"] > 0 else issue["source"]
-            )
             lines.append(
-                f"- `{_escape(location)}` **{issue['severity']}** {_escape(issue['message'])}"
+                f"- `{_escape(issue['location'])}` **{issue['severity']}** {_escape(issue['message'])}"
             )
     lines.append("")
     lines.append(

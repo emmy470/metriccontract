@@ -100,30 +100,30 @@ pipx install "git+https://github.com/emmy470/metriccontract.git"
 
 ### 独立桌面版（免 Python）
 
-从 [v1.0.0 发布页](https://github.com/emmy470/metriccontract/releases/tag/v1.0.0)下载对应架构的应用：
+从 [v1.0.1 发布页](https://github.com/emmy470/metriccontract/releases/tag/v1.0.1)下载对应架构的应用：
 
 | 平台 | 下载 | 使用方式 |
 |---|---|---|
-| Windows x64 | [GUI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-windows-x86_64-gui.exe) | 打开时不弹出控制台 |
-| Windows x64 | [CLI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-windows-x86_64.exe) | 在 PowerShell/CMD 中运行，适合脚本和 CI |
-| Linux x86_64 | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-linux-x86_64-gui.tar.gz) | 解包后为单文件，需图形会话 |
-| macOS arm64（Apple Silicon） | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-macos-arm64-gui.tar.gz) | 解包后打开 `metriccontract.app`，需图形会话 |
-| macOS x86_64（Intel） | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/metriccontract-1.0.0-macos-x86_64-gui.tar.gz) | 解包后打开 `metriccontract.app`，需图形会话 |
+| Windows x64 | [GUI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/metriccontract-1.0.1-windows-x86_64-gui.exe) | 打开时不弹出控制台 |
+| Windows x64 | [CLI（`.exe`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/metriccontract-1.0.1-windows-x86_64.exe) | 在 PowerShell/CMD 中运行，适合脚本和 CI |
+| Linux x86_64 | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/metriccontract-1.0.1-linux-x86_64-gui.tar.gz) | 解包后为单文件，需图形会话 |
+| macOS arm64（Apple Silicon） | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/metriccontract-1.0.1-macos-arm64-gui.tar.gz) | 解包后打开 `metriccontract.app`，需图形会话 |
+| macOS x86_64（Intel） | [GUI（`.tar.gz`）](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/metriccontract-1.0.1-macos-x86_64-gui.tar.gz) | 解包后打开 `metriccontract.app`，需图形会话 |
 
-运行前请从发布页下载 [SHA256 校验清单](https://github.com/emmy470/metriccontract/releases/download/v1.0.0/SHA256SUMS.txt)。Windows 与 macOS 文件均未签名，macOS 构建也未经过公证；若 SmartScreen 或 Gatekeeper 提示未知发布者 / 开发者，请核对文件哈希再运行。
+运行前请从发布页下载 [SHA256 校验清单](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/SHA256SUMS.txt)。Windows 与 macOS 文件均未签名，macOS 构建也未经过公证；若 SmartScreen 或 Gatekeeper 提示未知发布者 / 开发者，请核对文件哈希再运行。
 
 ```powershell
-Get-FileHash -Path .\metriccontract-1.0.0-windows-x86_64*.exe -Algorithm SHA256
-.\metriccontract-1.0.0-windows-x86_64.exe --version
-.\metriccontract-1.0.0-windows-x86_64.exe check --config metriccontract.yaml
+Get-FileHash -Path .\metriccontract-1.0.1-windows-x86_64*.exe -Algorithm SHA256
+.\metriccontract-1.0.1-windows-x86_64.exe --version
+.\metriccontract-1.0.1-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
 Linux 需要图形会话、glibc 和系统图形库。中文字体缺失时可安装 `fonts-noto-cjk`。下载归档和清单后，在同一目录运行：
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS.txt
-tar -xzf metriccontract-1.0.0-linux-x86_64-gui.tar.gz
-./metriccontract-1.0.0-linux-x86_64-gui
+tar -xzf metriccontract-1.0.1-linux-x86_64-gui.tar.gz
+./metriccontract-1.0.1-linux-x86_64-gui
 ```
 
 如需在应用菜单中启动，可在 `~/.local/share/applications/metriccontract.desktop` 保存以下内容。`Exec` 要填实际可执行文件的绝对路径；`Terminal=false` 不打开终端。
@@ -132,7 +132,7 @@ tar -xzf metriccontract-1.0.0-linux-x86_64-gui.tar.gz
 [Desktop Entry]
 Type=Application
 Name=MetricContract
-Exec=/home/yourname/.local/bin/metriccontract-1.0.0-linux-x86_64-gui
+Exec=/home/yourname/.local/bin/metriccontract-1.0.1-linux-x86_64-gui
 Terminal=false
 Categories=Development;
 ```
@@ -140,8 +140,8 @@ Categories=Development;
 macOS 需要图形会话。请按 Mac 架构（Apple Silicon 为 `arm64`，Intel 为 `x86_64`）下载对应归档和校验清单到同一目录，将归档的 SHA256 与 `SHA256SUMS.txt` 中对应条目核对一致后，再解包并打开应用（以下以 `arm64` 为例）：
 
 ```bash
-shasum -a 256 metriccontract-1.0.0-macos-arm64-gui.tar.gz
-tar -xzf metriccontract-1.0.0-macos-arm64-gui.tar.gz
+shasum -a 256 metriccontract-1.0.1-macos-arm64-gui.tar.gz
+tar -xzf metriccontract-1.0.1-macos-arm64-gui.tar.gz
 open metriccontract.app
 ```
 
@@ -232,11 +232,17 @@ metriccontract check --changed
 
 # CI / PR：与目标分支比较
 metriccontract check --changed --base-ref origin/main
+
+# 在仓库根目录运行，只检查示例 sql/ 目录下变更的 SQL
+metriccontract check --config examples/demo-warehouse/metriccontract.yaml \
+  --changed --path "examples/demo-warehouse/sql/**/*.sql"
 ```
 
-`--base-ref` 必须与 `--changed` 一起使用。删除的 SQL 文件仍会参与判断，对应指标会报告为 `missing`；本次没有 SQL 变更时扫描 0 个文件并正常通过。
+`--changed` 默认比较工作区与 `HEAD`。指定其他比较基准时，`--base-ref` 须与 `--changed` 一起使用。检查包含未跟踪的 SQL 文件，已删除来源对应的指标会报告为 `missing`。有效范围内没有 SQL 变更时，`check` 和 `report` 返回 `0` 并说明原因。
 
-使用 `--path` 仅扫描指定文件或目录。未覆盖的指标标记为 `unscanned`（未检查），不会算作通过或缺失；退出码只反映本次范围内的变更与错误。配置了 `source` 的指标不再用其他文件里的同名指标代替；实现文件迁移后请确认并更新 `source`。
+`--path` 支持 SQL 文件、目录或带引号的 glob，相对路径以当前工作目录为准。范围外的指标标记为 `unscanned`（未检查）。移动 SQL 文件后请核对并更新 `source`，确保同名指标按指定来源匹配。
+
+v1.0.1 中，`check`、`report` 和 `accept` 在筛选 Git 变更前先校验检查范围。路径拼错或 glob 既未匹配现有 SQL 也未匹配 Git 记录的删除项时，即使指定 `--fail-on never` 也返回 `2`。`accept` 的预览和实际写回都会终止，原契约保留。
 
 退出码：
 
@@ -440,7 +446,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: emmy470/metriccontract/action@v1.0.0
+      - uses: emmy470/metriccontract/action@v1.0.1
         with:
           config: metriccontract.yaml
           comment: true
@@ -454,7 +460,7 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-  - uses: emmy470/metriccontract/action@v1.0.0
+  - uses: emmy470/metriccontract/action@v1.0.1
     with:
       changed: true
       base_ref: ${{ github.event.pull_request.base.sha }}
@@ -563,6 +569,7 @@ dbt tests 验证数据质量；`metriccontract` 验证「指标定义本身是�
 - **v0.9.0**：稳定边界版本。冻结 CLI 退出码、JSON v1、Markdown / HTML 结构、Action 输入输出与契约 v1；统一 CLI / GUI / HTML 的完整字段值与诊断；完成 v0.7.1 / v0.8.0 旧契约兼容和发布验收。
 - **v1.0.0-rc.1**：正式版门槛候选。补充外连接顺序、重复关联、顶层 `DISTINCT` 与 `QUALIFY` 漂移检测；报告跨文件同别名的未登记指标；扩展 10 种方言回归矩阵；完成 v0.7.1–v0.9.x 旧契约与双平台桌面打包流程验证。
 - **v1.0.0**：首个稳定版，基于完成正式版门槛验收的 v1.0.0-rc.1 发布。
+- **v1.0.1**：区分无效路径与无 SQL 变更，识别 glob 范围内已删除的来源，拒绝空白筛选参数引起的意外写回。
 - **后续**：SARIF / JUnit、GitLab CI / pre-commit，以及后续再评估的 CSV/Parquet 结果口径比较。
 
 ---

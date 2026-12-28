@@ -27,6 +27,7 @@ from .extract.normalizer import normalize_fingerprint
 from .extract.scanner import (
     ScanResult,
     expand_sql_paths,
+    in_sql_scope,
     matches_any,
     path_matches_patterns,
     scan_paths,
@@ -391,17 +392,13 @@ def _override_patterns(path_override: PathOverride | None) -> tuple[Path, ...] |
     if path_override is None:
         return None
     values = [path_override] if isinstance(path_override, (str, Path)) else list(path_override)
-    patterns: list[Path] = []
-    for value in values:
-        override = Path(value)
-        patterns.append(override.resolve())
-    if not patterns:
-        raise ScanError("导入的 SQL 路径为空")
-    return tuple(patterns)
+    if not values or any(not str(value).strip() for value in values):
+        raise ScanError("--path 导入的 SQL 路径不能为空")
+    return tuple(Path(value).resolve() for value in values)
 
 
 def _in_import_scope(path: Path, imported: tuple[Path, ...]) -> bool:
-    return any(path.is_relative_to(selected) for selected in imported)
+    return any(in_sql_scope(path, selected) for selected in imported)
 
 
 @dataclass(frozen=True)
@@ -490,6 +487,20 @@ def discover_contract_sql(
     return expand_sql_paths(patterns, base_dir=config_path.parent, exclude_paths=exclude_paths)
 
 
+def _changed_scope(
+    patterns: tuple[PathValue, ...], *, base_dir: Path, deleted: set[Path]
+) -> set[Path]:
+    """Resolve the requested SQL scope before applying exclusions and the Git filter."""
+
+    files = set(expand_sql_paths(patterns, base_dir=base_dir))
+    if deleted:
+        resolved = tuple(resolve_path(base_dir, pattern) for pattern in patterns)
+        files.update(path for path in deleted if _in_import_scope(path, resolved))
+    if not files:
+        raise ScanError(f"没有找到 .sql 文件: {', '.join(map(str, patterns))}")
+    return files
+
+
 def _scan_for_contract(
     contract: ContractConfig,
     *,
@@ -503,15 +514,27 @@ def _scan_for_contract(
     patterns, exclude_paths = _scan_inputs(contract, imported)
 
     if changed_only:
-        changed = frozenset(
-            _path_key(path) for path in git_changed_paths(base_ref, base_dir=base_dir)
-        )
-        existing = expand_sql_paths(
-            patterns,
-            base_dir=base_dir,
-            exclude_paths=exclude_paths,
-        )
-        selected = sorted(path for path in existing if _path_key(path) in changed)
+        paths = git_changed_paths(base_ref, base_dir=base_dir)
+        changed = frozenset(_path_key(path) for path in paths)
+        deleted = {path for path in paths if path.suffix.lower() == ".sql" and not path.exists()}
+        scope: set[Path] = set()
+        groups = [(path,) for path in imported] if imported is not None else [tuple(patterns)]
+        for group in groups:
+            scope.update(_changed_scope(group, base_dir=base_dir, deleted=deleted))
+        affected = {
+            path
+            for path in paths
+            if path in scope and not path_matches_patterns(path, exclude_paths, root=base_dir)
+        }
+        if not affected:
+            notice = ScanIssue(
+                source=str(base_dir),
+                line=0,
+                severity="info",
+                message="本次检查范围内没有变更的 SQL 文件",
+            )
+            return ScanResult(issues=[notice]), changed
+        selected = sorted(affected - deleted)
         if not selected:
             return ScanResult(files_scanned=0), changed
         scan = scan_paths(
@@ -710,7 +733,9 @@ def accept_baselines(
     config_file = Path(config_path)
     contract, document, _ = load_contract_document(config_file)
     base_dir = config_file.parent.resolve()
-    patterns = tuple(pattern.strip() for pattern in metric_patterns if pattern.strip())
+    patterns = tuple(pattern.strip() for pattern in metric_patterns)
+    if any(not pattern for pattern in patterns):
+        raise ConfigError("--metric 指标名或匹配模式不能为空")
     if patterns and not any(matches_any(metric.name, patterns) for metric in contract.metrics):
         raise ConfigError("--metric 没有匹配到契约中的指标")
     audit_reason = reason.strip()

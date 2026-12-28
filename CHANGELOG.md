@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.0.1] - 2026-12-28
+
+### Fixed
+
+- Validate the SQL scope before filtering Git changes. An invalid path or
+  unmatched glob now returns exit code `2` in `check`, `report` and `accept`,
+  including previews and checks with `--fail-on never`.
+- Match deleted sources against directory and recursive glob selections.
+  Valid incremental checks with zero SQL changes now explain the empty result.
+- Reject blank `--path`, `--metric` and `--base-ref` values to prevent an
+  unintended expansion of the baseline update scope.
+
 ## [1.0.0] - 2026-12-19
 
 First stable release, promoted from `v1.0.0-rc.1` after the formal release-gate

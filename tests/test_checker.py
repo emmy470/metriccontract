@@ -12,7 +12,12 @@ from metriccontract.checker import (
     init_from_path,
     init_from_paths,
 )
-from metriccontract.config import ContractConfig, load_contract, write_contract_file
+from metriccontract.config import (
+    ContractConfig,
+    ExclusionsConfig,
+    load_contract,
+    write_contract_file,
+)
 from metriccontract.errors import ChangeError, ConfigError, ScanError
 from metriccontract.extract.scanner import scan_paths
 from metriccontract.models import (
@@ -676,9 +681,97 @@ metrics:
     def test_changed_only_without_changed_sql_is_empty(self) -> None:
         config, _ = self._two_metric_git_contract()
         write(self.root / "README.md", "docs only")
+        for scope in (None, self.sql, self.sql.parent, self.sql.parent / "**/*.sql"):
+            with self.subTest(scope=scope):
+                report = check_contract(config, path_override=scope, changed_only=True)
+                self.assertFalse(report.has_error)
+                self.assertEqual(report.scanned_files, 0)
+                self.assertEqual(report.items, [])
+                (notice,) = report.scan_issues
+                self.assertEqual(notice.severity, "info")
+                self.assertIn("没有变更的 SQL", notice.message)
+                result = accept_baselines(config, path_override=scope, changed_only=True)
+                self.assertEqual(result.skipped_out_of_scope, 2)
+                self.assertFalse(result.written)
+
+    def test_changed_deletion_in_explicit_file_and_globs(self) -> None:
+        config, _ = self._two_metric_git_contract()
+        self.sql.unlink()
+        for scope in (self.sql, self.sql.parent / "gm*.sql", self.sql.parent / "**/*.sql"):
+            with self.subTest(scope=scope):
+                report = check_contract(config, path_override=scope, changed_only=True)
+                self.assertFalse(report.has_error)
+                self.assertEqual(report.scanned_files, 0)
+                self.assertEqual(report.scan_issues, [])
+                self.assertEqual(report.counts()["missing"], 1)
+                result = accept_baselines(config, path_override=scope, changed_only=True)
+                self.assertEqual(result.skipped_missing, ["gmv_daily"])
+                self.assertFalse(result.written)
+
+    def test_changed_partial_scope_preserves_unscanned_and_metric_filter(self) -> None:
+        config, _ = self._two_metric_git_contract()
+        write(self.sql, SQL.replace("paid_amount", "net_amount"))
+        refund = self.sql.parent / "refund.sql"
+        refund.unlink()
+        report = check_contract(config, path_override=self.sql, changed_only=True)
+        self.assertEqual(
+            {item.metric: item.status for item in report.items},
+            {"gmv_daily": "drift", "refund_daily": "unscanned"},
+        )
+        result = accept_baselines(
+            config, path_override=self.sql, changed_only=True, metric_patterns=["refund_*"]
+        )
+        self.assertEqual(result.skipped_out_of_scope, 1)
+        self.assertFalse(result.written)
+
+    def test_changed_recursive_glob_respects_deleted_source_directory(self) -> None:
+        nested = write(
+            self.sql.parent / "nested" / "daily" / "orders.sql",
+            "SELECT COUNT(*) AS order_total FROM demo_orders",
+        )
+        config, _ = self._two_metric_git_contract()
+        nested.unlink()
+        write(self.sql, SQL.replace("paid_amount", "net_amount"))
+        for pattern, expected in (("*.sql", "unscanned"), ("**/*.sql", "missing")):
+            with self.subTest(pattern=pattern):
+                report = check_contract(
+                    config, path_override=self.sql.parent / pattern, changed_only=True
+                )
+                self.assertEqual(report.scanned_files, 1)
+                self.assertEqual(
+                    {item.metric: item.status for item in report.items},
+                    {"gmv_daily": "drift", "order_total": expected},
+                )
+
+    def test_changed_invalid_import_blocks_other_valid_updates(self) -> None:
+        config, _ = self._two_metric_git_contract()
+        original = config.read_bytes()
+        write(self.sql, SQL.replace("paid_amount", "net_amount"))
+        scope = [self.sql, self.sql.parent / "typo.sql"]
+        report = check_contract(config, path_override=scope, changed_only=True)
+        self.assertTrue(report.has_error)
+        with self.assertRaisesRegex(ScanError, "typo.sql"):
+            accept_baselines(config, path_override=scope, changed_only=True)
+        self.assertEqual(config.read_bytes(), original)
+
+    def test_changed_excluded_file_and_untracked_sql(self) -> None:
+        config, contract = self._two_metric_git_contract()
+        contract.exclude = ExclusionsConfig(paths=["sql/gmv.sql"])
+        write_contract_file(config, contract)
+        write(self.sql, "SELECT SUM( FROM ;")
+        write(self.sql.parent / "extra.sql", "SELECT COUNT(*) AS extra FROM demo_orders")
         report = check_contract(config, changed_only=True)
-        self.assertEqual(report.scanned_files, 0)
-        self.assertEqual(report.items, [])
+        self.assertFalse(report.has_error)
+        self.assertEqual(report.excluded_metrics, ["gmv_daily"])
+        self.assertEqual(report.scanned_files, 1)
+        self.assertEqual([(item.metric, item.status) for item in report.items], [("extra", "new")])
+        excluded = check_contract(config, path_override=self.sql, changed_only=True)
+        self.assertFalse(excluded.has_error)
+        self.assertEqual(excluded.scanned_files, 0)
+        self.assertEqual(excluded.excluded_metrics, ["gmv_daily"])
+        result = accept_baselines(config, path_override=self.sql, changed_only=True)
+        self.assertEqual(result.excluded, ["gmv_daily"])
+        self.assertFalse(result.written)
 
     def test_changed_only_accept_updates_only_changed_metric(self) -> None:
         config, _ = self._two_metric_git_contract()
@@ -714,14 +807,15 @@ metrics:
 
     def test_changed_only_missing_git_is_config_error(self) -> None:
         path = write(self.root / "metriccontract.yaml", self._contract())
-        with (
-            mock.patch(
-                "metriccontract.changes.subprocess.run",
-                side_effect=FileNotFoundError("git"),
-            ),
-            self.assertRaises(ChangeError),
+        original = path.read_bytes()
+        with mock.patch(
+            "metriccontract.changes.subprocess.run", side_effect=FileNotFoundError("git")
         ):
-            check_contract(path, changed_only=True)
+            with self.assertRaises(ChangeError):
+                check_contract(path, changed_only=True)
+            with self.assertRaises(ChangeError):
+                accept_baselines(path, changed_only=True)
+        self.assertEqual(path.read_bytes(), original)
 
     def test_accept_metric_filter_updates_only_selected(self) -> None:
         config, _ = self._two_metric_git_contract()

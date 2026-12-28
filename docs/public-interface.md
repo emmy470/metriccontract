@@ -23,6 +23,13 @@
 `unscanned` 表示用户显式缩小检查范围（`--path` 或 GUI 导入）导致的未检查指标，
 不计入 `error`，也不单独改变退出码，但会在所有输出与报告中明确标记为「未检查」。
 
+### 增量检查范围（v1.0.1）
+
+- `--changed` 先校验 SQL 范围，再应用排除规则和 Git 变更筛选。显式 `--path` 需匹配现有 SQL 或本次 Git 差异中的已删除 SQL。
+- 路径无效或 glob 未命中时，`check` 和 `report` 报告扫描错误，`accept` 和 `accept --dry-run` 拒绝操作，退出码均为 `2`。
+- 有效范围内没有 SQL 变更时，`check` 和 `report` 返回 `0`，`scan_issues` 中提供 `info` 提示。范围内仅有已删除来源时，即使 `scanned_files` 为 `0`，已登记基线的对应指标仍按 `missing` 和现有阈值判定。
+- 显式传入空白的 `--path`、`--metric` 或 `--base-ref` 属于参数错误，退出码为 `2`。
+
 ## 2. `check --format json`（`version: 1`）
 
 顶层固定字段：

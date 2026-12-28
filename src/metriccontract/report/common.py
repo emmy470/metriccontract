@@ -42,6 +42,7 @@ class MetricStatusRow(TypedDict):
 class ScanIssueRow(TypedDict):
     source: str
     line: int
+    location: str
     severity: str
     message: str
 
@@ -114,6 +115,7 @@ def scan_issue_rows(report: CheckReport) -> list[ScanIssueRow]:
         {
             "source": issue.source,
             "line": issue.line,
+            "location": f"{issue.source}:{issue.line}" if issue.line > 0 else issue.source,
             "severity": issue.severity.upper(),
             "message": issue.message,
         }
