@@ -439,7 +439,7 @@ class _ScanCoverage:
         key = _path_key(path)
         issue = self.failures.get(key)
         if issue is not None:
-            return "error", f"{issue.source}:{issue.line} {issue.message}"
+            return "error", f"{issue.location} {issue.message}"
         if key in self.sources:
             return None
         if self.imported is not None and not _in_import_scope(path, self.imported):
@@ -529,6 +529,7 @@ def _scan_for_contract(
         if not affected:
             notice = ScanIssue(
                 source=str(base_dir),
+                is_scope_issue=True,
                 line=0,
                 severity="info",
                 message="本次检查范围内没有变更的 SQL 文件",
@@ -568,6 +569,7 @@ def _scan_for_contract(
         scan.issues.append(
             ScanIssue(
                 source=str(base_dir),
+                is_scope_issue=True,
                 message=f"没有找到 .sql 文件: {', '.join(map(str, patterns))}",
                 severity="warn" if known_scope else "error",
             )
@@ -618,7 +620,8 @@ def check_loaded_contract(
             capture_digests=capture_digests,
         )
     except ScanError as exc:
-        scan = ScanResult(issues=[ScanIssue(source=str(config_file), message=str(exc))])
+        issue = ScanIssue(source=str(config_file), is_scope_issue=True, message=str(exc))
+        scan = ScanResult(issues=[issue])
         changed = None
     report = CheckReport(
         config_path=str(config_file),
@@ -661,6 +664,7 @@ def check_loaded_contract(
                     status="new",
                     diff=_new_diff(metric.name, candidate.fingerprint if candidate else None),
                     message="契约中未登记 baseline",
+                    sql_location=(candidate.source, candidate.line) if candidate else None,
                 )
             )
             continue
@@ -688,6 +692,7 @@ def check_loaded_contract(
                 source=candidate.source,
                 status="drift" if diff.has_warn_or_breaking else "pass",
                 diff=diff,
+                sql_location=(candidate.source, candidate.line),
             )
         )
 
@@ -709,6 +714,7 @@ def check_loaded_contract(
                     source=candidate.source,
                     status="new",
                     diff=_unregistered_diff(display, name, candidate.fingerprint),
+                    sql_location=(candidate.source, candidate.line),
                     message=f"SQL 中存在未登记指标（别名 {name}）"
                     if display != name
                     else "SQL 中存在未登记指标",

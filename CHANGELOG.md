@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.1.0] - 2026-12-28
+
+### Added
+
+- Export JUnit XML or SARIF 2.1.0 with `check` and `diff` on stdout, or with
+  `report --out DIR` as `metriccontract-report.xml` and `metriccontract-report.sarif`.
+- Distinguish failed, indeterminate, and skipped metrics in CI. Report scan errors
+  even when no metric can be evaluated. SARIF uses known SQL statement starts and
+  parser locations, never guessed columns or placeholder line numbers.
+- Keep exit codes, JSON v1, Markdown, HTML, and the GitHub Action interface unchanged.
+
 ## [1.0.1] - 2026-12-28
 
 ### Fixed

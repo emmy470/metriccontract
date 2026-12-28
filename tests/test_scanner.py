@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 from metriccontract.errors import ScanError
 from metriccontract.extract.scanner import expand_sql_paths, path_matches_patterns, scan_paths
@@ -43,6 +44,16 @@ class ScannerTest(unittest.TestCase):
         self.assertGreaterEqual(result.issues[0].line, 1)
         self.assertEqual(result.issues[0].severity, "error")
 
+    def test_unknown_parser_line_retains_legacy_value_without_claiming_location(self) -> None:
+        write(self.root / "bad.sql", "SELECT 1")
+        with mock.patch(
+            "metriccontract.extract.scanner.parse_statements", side_effect=ValueError()
+        ):
+            result = scan_paths([self.root], base_dir=self.root)
+        [issue] = result.issues
+        self.assertEqual(issue.model_dump()["line"], 1)
+        self.assertIsNone(issue.reported_line)
+
     def test_gbk_file_is_decoded_and_warned(self) -> None:
         write(
             self.root / "gbk.sql",
@@ -52,6 +63,7 @@ class ScannerTest(unittest.TestCase):
         result = scan_paths([self.root], base_dir=self.root)
         self.assertEqual(len(result.candidates), 1)
         self.assertEqual(result.issues[0].severity, "warn")
+        self.assertIsNone(result.issues[0].reported_line)
         self.assertIn("GB18030", result.issues[0].message.upper())
 
     def test_statement_line_numbers(self) -> None:

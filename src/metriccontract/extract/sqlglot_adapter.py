@@ -73,7 +73,7 @@ def parse_statements(sql: str, dialect: str) -> list[tuple[exp.Expression, int]]
     for statement in parser_dialect.parser().parse(tokens, sql):
         if statement is None or isinstance(statement, exp.Semicolon):
             continue
-        line = next(starts, 1)
+        line = next(starts, 0)
         if dialect in NATIVE_DIALECTS and isinstance(statement, exp.Command):
             raise ParseError.new("暂不支持该 SQL 命令，请单独导出静态查询", line=line)
         result.append((cast(exp.Expression, statement), line))
@@ -90,9 +90,9 @@ def _statement_start_lines(tokens: list[Token]) -> Iterator[int]:
             expect_start = False
 
 
-def parse_error_line(exc: Exception) -> int:
+def parse_error_line(exc: Exception) -> int | None:
     if isinstance(exc, ParseError) and exc.errors:
         line = exc.errors[0].get("line")
-        if isinstance(line, int):
-            return max(1, line)
-    return int(getattr(exc, "line", 1) or 1)
+    else:
+        line = getattr(exc, "line", None)
+    return line if isinstance(line, int) and line > 0 else None

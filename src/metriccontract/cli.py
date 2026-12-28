@@ -22,8 +22,19 @@ from .errors import MetricContractError
 from .extract.normalizer import normalize_fingerprint
 from .extract.sqlglot_adapter import SUPPORTED_DIALECTS, validate_dialect
 from .integrations.exit_codes import EXIT_CONFIG_ERROR, EXIT_DRIFT, EXIT_OK
-from .models import CheckItem, CheckReport, MetricDiff
-from .report import render_html, render_json, render_markdown, render_text
+from .models import CheckItem, CheckReport, MetricDiff, ScanIssue
+from .report import (
+    render_html,
+    render_json,
+    render_junit,
+    render_markdown,
+    render_sarif,
+    render_text,
+)
+
+_CI_FORMATS = ("junit", "sarif")
+_STDOUT_FORMATS = ("text", "json", "markdown", *_CI_FORMATS)
+_FORMAT_HELP = "输出格式；junit 为 JUnit XML，sarif 为 SARIF 2.1.0"
 
 
 def _add_scan_options(parser: argparse.ArgumentParser) -> None:
@@ -64,9 +75,9 @@ def _build_parser() -> argparse.ArgumentParser:
     check_parser.add_argument("--ci", action="store_true", help="适合 CI 的无色输出")
     check_parser.add_argument(
         "--format",
-        choices=("text", "json", "markdown"),
+        choices=_STDOUT_FORMATS,
         default="text",
-        help="输出格式",
+        help=_FORMAT_HELP,
     )
     check_parser.add_argument(
         "--fail-on",
@@ -113,9 +124,9 @@ def _build_parser() -> argparse.ArgumentParser:
     diff_parser.add_argument("--head", required=True, help="新指纹 YAML/JSON")
     diff_parser.add_argument(
         "--format",
-        choices=("text", "json", "markdown"),
+        choices=_STDOUT_FORMATS,
         default="text",
-        help="输出格式",
+        help=_FORMAT_HELP,
     )
     diff_parser.add_argument(
         "--fail-on",
@@ -125,11 +136,15 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     diff_parser.add_argument("--dialect", default="hive", help=dialect_help)
 
-    report_parser = subparsers.add_parser("report", help="生成 Markdown/HTML 报告")
+    report_parser = subparsers.add_parser(
+        "report", help="生成 Markdown、HTML、JUnit XML 或 SARIF 报告"
+    )
     report_parser.add_argument("--config", default="metriccontract.yaml", help="契约文件")
     _add_scan_options(report_parser)
     report_parser.add_argument("--out", default="metriccontract-reports", help="输出目录")
-    report_parser.add_argument("--format", choices=("md", "html"), default="md")
+    report_parser.add_argument(
+        "--format", choices=("md", "html", *_CI_FORMATS), default="md", help=_FORMAT_HELP
+    )
     report_parser.add_argument(
         "--fail-on",
         choices=("breaking", "warn", "never"),
@@ -153,8 +168,14 @@ def _report_exit_code(report: CheckReport, fail_on: str | None) -> int:
 def _render_report(report: CheckReport, fmt: str, *, ci: bool = False) -> str:
     if fmt == "json":
         return render_json(report)
-    if fmt == "markdown":
+    if fmt in ("markdown", "md"):
         return render_markdown(report)
+    if fmt == "html":
+        return render_html(report)
+    if fmt == "junit":
+        return render_junit(report)
+    if fmt == "sarif":
+        return render_sarif(report)
     return render_text(report, ci=ci)
 
 
@@ -257,66 +278,50 @@ def _cmd_init(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _cmd_check(args: argparse.Namespace) -> int:
-    if args.base_ref is not None and not args.changed:
-        print("错误: --base-ref 需要与 --changed 一起使用", file=sys.stderr)
-        return EXIT_CONFIG_ERROR
-    try:
-        report = check_contract(
-            args.config,
-            path_override=args.path,
-            changed_only=args.changed,
-            base_ref=args.base_ref,
-        )
-    except (MetricContractError, ValueError) as exc:
-        print(f"错误: {exc}", file=sys.stderr)
-        return EXIT_CONFIG_ERROR
-    _print_report(_render_report(report, args.format, ci=args.ci))
-    return _report_exit_code(report, args.fail_on)
-
-
-def _cmd_diff(args: argparse.Namespace) -> int:
-    try:
-        dialect = validate_dialect(args.dialect)
-        report = _diff_report(
+def _load_report(args: argparse.Namespace) -> CheckReport:
+    if args.command == "diff":
+        return _diff_report(
             args.base,
             args.head,
-            dialect=dialect,
+            dialect=validate_dialect(args.dialect),
             fail_on=args.fail_on,
         )
-    except (MetricContractError, ValueError) as exc:
-        print(f"错误: {exc}", file=sys.stderr)
-        return EXIT_CONFIG_ERROR
-    _print_report(_render_report(report, args.format))
-    return _report_exit_code(report, args.fail_on)
+    if args.base_ref is not None and not args.changed:
+        raise ValueError("--base-ref 需要与 --changed 一起使用")
+    return check_contract(
+        args.config,
+        path_override=args.path,
+        changed_only=args.changed,
+        base_ref=args.base_ref,
+    )
 
 
 def _cmd_report(args: argparse.Namespace) -> int:
-    if args.base_ref is not None and not args.changed:
-        print("错误: --base-ref 需要与 --changed 一起使用", file=sys.stderr)
-        return EXIT_CONFIG_ERROR
     try:
-        report = check_contract(
-            args.config,
-            path_override=args.path,
-            changed_only=args.changed,
-            base_ref=args.base_ref,
-        )
+        report = _load_report(args)
     except (MetricContractError, ValueError) as exc:
         print(f"错误: {exc}", file=sys.stderr)
-        return EXIT_CONFIG_ERROR
+        if args.format not in _CI_FORMATS:
+            return EXIT_CONFIG_ERROR
+        report = CheckReport(scan_issues=[ScanIssue(source="", line=0, message=str(exc))])
+
+    content = _render_report(report, args.format, ci=args.command == "check" and args.ci)
+    code = _report_exit_code(report, args.fail_on)
+    if args.command != "report":
+        _print_report(content)
+        return code
+
     out_dir = Path(args.out)
-    suffix = "html" if args.format == "html" else "md"
+    suffix = "xml" if args.format == "junit" else args.format
     target = out_dir / f"metriccontract-report.{suffix}"
-    content = render_html(report) if args.format == "html" else render_markdown(report)
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
     except OSError as exc:
         print(f"错误: 无法写入报告 {target}: {exc}", file=sys.stderr)
         return EXIT_CONFIG_ERROR
-    print(f"报告已写入 {target}")
-    return _report_exit_code(report, args.fail_on)
+    _print_report(f"报告已写入 {target}")
+    return code
 
 
 def _cmd_accept(args: argparse.Namespace) -> int:
@@ -409,16 +414,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(args_list)
     if args.command == "init":
         return _cmd_init(args)
-    if args.command == "check":
-        return _cmd_check(args)
+    if args.command in {"check", "diff", "report"}:
+        return _cmd_report(args)
     if args.command == "accept":
         return _cmd_accept(args)
     if args.command == "gui":
         return _cmd_gui(args)
-    if args.command == "diff":
-        return _cmd_diff(args)
-    if args.command == "report":
-        return _cmd_report(args)
     parser.error("未知命令")
     return EXIT_CONFIG_ERROR
 

@@ -169,7 +169,7 @@ class MetricDiff(BaseModel):
 
 
 class ScanIssue(BaseModel):
-    """A file-level or statement-level parse problem."""
+    """A scope, file or statement diagnostic."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -177,6 +177,16 @@ class ScanIssue(BaseModel):
     line: int = 1
     message: str
     severity: Literal["info", "warn", "error"] = "error"
+    is_scope_issue: bool = Field(default=False, exclude=True, repr=False)
+
+    @property
+    def reported_line(self) -> int | None:
+        """Omit the legacy line-1 default when the scanner has no position."""
+        return self.line if "line" in self.model_fields_set and self.line > 0 else None
+
+    @property
+    def location(self) -> str:
+        return f"{self.source}:{self.line}" if self.reported_line else self.source
 
 
 class Candidate(BaseModel):
@@ -202,6 +212,7 @@ class CheckItem(BaseModel):
     status: Literal["pass", "drift", "new", "missing", "error", "unscanned"] = "pass"
     diff: MetricDiff | None = None
     message: str | None = None
+    sql_location: tuple[str, int] | None = Field(default=None, exclude=True, repr=False)
 
 
 class CheckReport(BaseModel):

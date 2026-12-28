@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, TypedDict
 
-from ..models import CheckReport, MetricDiff, Severity
+from ..models import CheckItem, CheckReport, MetricDiff, Severity
 
 STATUS_ORDER = ("pass", "drift", "new", "missing", "error", "unscanned")
 STATUS_LABELS = {
@@ -61,6 +61,23 @@ def format_value(value: Any, limit: int | None = 100) -> str:
     return text
 
 
+def metric_details(item: CheckItem) -> str:
+    """Complete, plain-text evidence for a single CI finding."""
+    lines = [f"{item.metric}：{STATUS_LABELS[item.status]}"]
+    if item.source:
+        lines.append(f"SQL 来源：{item.source}")
+    if item.message:
+        lines.append(item.message)
+    if item.diff:
+        for change in item.diff.changes:
+            before = format_value(change.before, limit=None)
+            after = format_value(change.after, limit=None)
+            lines.append(f"[{change.severity.upper()}] {change.field}: {before} → {after}")
+            if change.message:
+                lines.append(change.message)
+    return "\n".join(lines)
+
+
 def change_rows(report: CheckReport) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     for item in report.items:
@@ -115,7 +132,7 @@ def scan_issue_rows(report: CheckReport) -> list[ScanIssueRow]:
         {
             "source": issue.source,
             "line": issue.line,
-            "location": f"{issue.source}:{issue.line}" if issue.line > 0 else issue.source,
+            "location": issue.location,
             "severity": issue.severity.upper(),
             "message": issue.message,
         }
