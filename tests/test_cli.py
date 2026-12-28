@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import unittest
+import xml.etree.ElementTree as ET
 from unittest import mock
 
 from metriccontract.cli import _cmd_gui, main
@@ -587,6 +588,136 @@ class CliTest(unittest.TestCase):
         self.assertIn("无法写入契约文件", result.stderr)
         self.assertNotIn("Traceback", result.stderr + result.stdout)
         self.assertEqual(list(self.root.glob(f".{blocked.name}.*")), [])
+
+    def test_ci_reports_share_stdout_file_and_threshold_semantics(self) -> None:
+        self._init()
+        sql = "SELECT 1;\n-- 这是第二个语句\n" + GMV_SQL.replace("paid_amount", "net_amount")
+        write(self.sql, sql)
+        write(self.sql.parent / "新增 指标.sql", "SELECT COUNT(*) AS added FROM demo_orders;")
+        for fmt, suffix in (("junit", "xml"), ("sarif", "sarif")):
+            with self.subTest(fmt=fmt):
+                checked = run_cli(
+                    ["check", "--format", fmt, "--fail-on", "breaking"],
+                    cwd=self.root,
+                    stdio_encoding="gbk",
+                )
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+                exported = run_cli(
+                    ["report", "--format", fmt, "--out", "验收报告", "--fail-on", "warn"],
+                    cwd=self.root,
+                )
+                self.assertEqual(exported.returncode, 1, exported.stderr)
+                path = self.root / "验收报告" / f"metriccontract-report.{suffix}"
+                self.assertEqual(path.read_text(encoding="utf-8"), checked.stdout)
+                self.assertIn("新增 指标.sql", checked.stdout)
+                if fmt == "junit":
+                    suite = ET.fromstring(checked.stdout)
+                    self.assertEqual(suite.get("failures"), "1")
+                    self.assertEqual(suite.get("skipped"), "1")
+                else:
+                    [run] = json.loads(checked.stdout)["runs"]
+                    self.assertTrue(run["invocations"][0]["executionSuccessful"])
+                    drift, added = run["results"]
+                    self.assertEqual(drift["level"], "warning")
+                    self.assertEqual(
+                        drift["locations"][0]["physicalLocation"],
+                        {"artifactLocation": {"uri": "sql/gmv.sql"}, "region": {"startLine": 4}},
+                    )
+                    self.assertEqual(added["ruleId"], "metriccontract.new")
+                    self.assertEqual(
+                        added["locations"][0]["physicalLocation"]["region"], {"startLine": 1}
+                    )
+
+    def test_ci_reports_replace_success_when_contract_is_unreadable(self) -> None:
+        self._init()
+        for fmt, suffix in (("junit", "xml"), ("sarif", "sarif")):
+            with self.subTest(fmt=fmt):
+                args = ["report", "--format", fmt, "--out", "reports", "--fail-on", "never"]
+                path = self.root / "reports" / f"metriccontract-report.{suffix}"
+                self.assertEqual(run_cli(args, cwd=self.root).returncode, 0)
+                original = path.read_text(encoding="utf-8")
+                failed = run_cli([*args, "--config", "missing.yaml"], cwd=self.root)
+                self.assertEqual(failed.returncode, 2, failed.stdout + failed.stderr)
+                self.assertIn("missing.yaml", failed.stderr)
+                document = path.read_text(encoding="utf-8")
+                self.assertNotEqual(original, document)
+                self.assertIn("missing.yaml", document)
+                if fmt == "junit":
+                    self.assertEqual(ET.fromstring(original).get("errors"), "0")
+                    self.assertEqual(ET.fromstring(document).get("errors"), "1")
+                else:
+                    self.assertEqual(json.loads(original)["runs"][0]["results"], [])
+                    [run] = json.loads(document)["runs"]
+                    self.assertFalse(run["invocations"][0]["executionSuccessful"])
+                    [error] = run["results"]
+                    self.assertEqual(error["level"], "error")
+                    self.assertNotIn("locations", error)
+
+    def test_ci_formats_preserve_sql_parse_error_and_line(self) -> None:
+        self._init()
+        write(self.sql, "-- 首行\n\nSELECT COUNT( FROM ;")
+        args = ["check", "--fail-on", "never", "--format"]
+        junit = run_cli([*args, "junit"], cwd=self.root)
+        self.assertEqual(junit.returncode, 2, junit.stderr)
+        cases = ET.fromstring(junit.stdout).findall(".//testcase")
+        self.assertEqual(len(cases), 2)
+        self.assertTrue(all(case.find("error") is not None for case in cases))
+        sarif = run_cli([*args, "sarif"], cwd=self.root)
+        self.assertEqual(sarif.returncode, 2, sarif.stderr)
+        [run] = json.loads(sarif.stdout)["runs"]
+        metric, issue = run["results"]
+        self.assertEqual(metric["properties"]["status"], "error")
+        self.assertNotIn("locations", metric)
+        self.assertIn("SQL 解析失败", issue["message"]["text"])
+        self.assertEqual(
+            issue["locations"][0]["physicalLocation"],
+            {"artifactLocation": {"uri": "sql/gmv.sql"}, "region": {"startLine": 3}},
+        )
+
+    def test_ci_decode_error_does_not_claim_a_first_line(self) -> None:
+        self._init()
+        self.sql.write_bytes(b"\xff")
+        for fmt in ("junit", "sarif"):
+            with self.subTest(fmt=fmt):
+                result = run_cli(["check", "--format", fmt], cwd=self.root)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("无法解码 SQL 文件", result.stdout)
+                self.assertNotIn("gmv.sql:1", result.stdout)
+                if fmt == "sarif":
+                    metric, scan = json.loads(result.stdout)["runs"][0]["results"]
+                    self.assertNotIn("locations", metric)
+                    self.assertEqual(
+                        scan["locations"][0]["physicalLocation"],
+                        {"artifactLocation": {"uri": "sql/gmv.sql"}},
+                    )
+        legacy = run_cli(["check", "--format", "json"], cwd=self.root)
+        [issue] = json.loads(legacy.stdout)["scan_issues"]
+        self.assertEqual(set(issue), {"source", "line", "severity", "message"})
+        self.assertEqual(issue["line"], 1)
+
+    def test_sarif_does_not_treat_a_scope_directory_as_a_sql_file(self) -> None:
+        work = self.root / "项目.sql"
+        write(work / "metriccontract.yaml", "version: 1\nmetrics: []\n")
+        result = run_cli(["check", "--path", "absent.sql", "--format", "sarif"], cwd=work)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        [issue] = json.loads(result.stdout)["runs"][0]["results"]
+        self.assertEqual(issue["ruleId"], "metriccontract.scan")
+        self.assertNotIn("locations", issue)
+
+    def test_diff_ci_formats_do_not_invent_sql_sources(self) -> None:
+        write(self.root / "before.yaml", "metric: old\nexpression: sum(amount)\n")
+        write(self.root / "after.yaml", "metric: current\nexpression: sum(amount)\n")
+        args = ["diff", "--base", "before.yaml", "--head", "after.yaml", "--format"]
+        junit = run_cli([*args, "junit", "--fail-on", "never"], cwd=self.root)
+        self.assertEqual(junit.returncode, 0, junit.stderr)
+        root = ET.fromstring(junit.stdout)
+        self.assertEqual(root.get("failures"), "1")
+        self.assertEqual(root.get("skipped"), "1")
+        sarif = run_cli([*args, "sarif"], cwd=self.root)
+        self.assertEqual(sarif.returncode, 1, sarif.stderr)
+        results = json.loads(sarif.stdout)["runs"][0]["results"]
+        self.assertEqual({item["properties"]["status"] for item in results}, {"new", "missing"})
+        self.assertTrue(all("locations" not in item for item in results))
 
     def test_report_writes_markdown(self) -> None:
         self._init()

@@ -102,30 +102,30 @@ pipx install "git+https://github.com/emmy470/metriccontract.git"
 
 ### Standalone desktop app (no Python required)
 
-Download the application for your architecture from the [v1.0.1 release](https://github.com/emmy470/metriccontract/releases/tag/v1.0.1):
+Download the application for your architecture from the [v1.1.0 release](https://github.com/emmy470/metriccontract/releases/tag/v1.1.0):
 
 | Platform | Download | Usage |
 |---|---|---|
-| Windows x64 | [GUI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/metriccontract-1.0.1-windows-x86_64-gui.exe) | Opens without a console window |
-| Windows x64 | [CLI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/metriccontract-1.0.1-windows-x86_64.exe) | Runs in PowerShell/CMD; suitable for scripts and CI |
-| Linux x86_64 | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/metriccontract-1.0.1-linux-x86_64-gui.tar.gz) | A single executable after extraction; requires a graphical session |
-| macOS arm64 (Apple Silicon) | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/metriccontract-1.0.1-macos-arm64-gui.tar.gz) | Extract and open `metriccontract.app`; requires a graphical session |
-| macOS x86_64 (Intel) | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/metriccontract-1.0.1-macos-x86_64-gui.tar.gz) | Extract and open `metriccontract.app`; requires a graphical session |
+| Windows x64 | [GUI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v1.1.0/metriccontract-1.1.0-windows-x86_64-gui.exe) | Opens without a console window |
+| Windows x64 | [CLI (`.exe`)](https://github.com/emmy470/metriccontract/releases/download/v1.1.0/metriccontract-1.1.0-windows-x86_64.exe) | Runs in PowerShell/CMD; suitable for scripts and CI |
+| Linux x86_64 | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.1.0/metriccontract-1.1.0-linux-x86_64-gui.tar.gz) | A single executable after extraction; requires a graphical session |
+| macOS arm64 (Apple Silicon) | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.1.0/metriccontract-1.1.0-macos-arm64-gui.tar.gz) | Extract and open `metriccontract.app`; requires a graphical session |
+| macOS x86_64 (Intel) | [GUI (`.tar.gz`)](https://github.com/emmy470/metriccontract/releases/download/v1.1.0/metriccontract-1.1.0-macos-x86_64-gui.tar.gz) | Extract and open `metriccontract.app`; requires a graphical session |
 
-Before running, download the [SHA-256 manifest](https://github.com/emmy470/metriccontract/releases/download/v1.0.1/SHA256SUMS.txt) from the release page. Windows and macOS binaries are unsigned, and macOS builds are not notarized. If SmartScreen or Gatekeeper reports an unknown publisher or developer, verify the file hash before running it.
+Before running, download the [SHA-256 manifest](https://github.com/emmy470/metriccontract/releases/download/v1.1.0/SHA256SUMS.txt) from the release page. Windows and macOS binaries are unsigned, and macOS builds are not notarized. If SmartScreen or Gatekeeper reports an unknown publisher or developer, verify the file hash before running it.
 
 ```powershell
-Get-FileHash -Path .\metriccontract-1.0.1-windows-x86_64*.exe -Algorithm SHA256
-.\metriccontract-1.0.1-windows-x86_64.exe --version
-.\metriccontract-1.0.1-windows-x86_64.exe check --config metriccontract.yaml
+Get-FileHash -Path .\metriccontract-1.1.0-windows-x86_64*.exe -Algorithm SHA256
+.\metriccontract-1.1.0-windows-x86_64.exe --version
+.\metriccontract-1.1.0-windows-x86_64.exe check --config metriccontract.yaml
 ```
 
 Linux requires a graphical session, glibc, and system graphics libraries. If Chinese fonts are missing, install `fonts-noto-cjk`. After downloading the archive and manifest into the same directory, run:
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS.txt
-tar -xzf metriccontract-1.0.1-linux-x86_64-gui.tar.gz
-./metriccontract-1.0.1-linux-x86_64-gui
+tar -xzf metriccontract-1.1.0-linux-x86_64-gui.tar.gz
+./metriccontract-1.1.0-linux-x86_64-gui
 ```
 
 To launch it from the application menu, save the following as `~/.local/share/applications/metriccontract.desktop`. Set `Exec` to the absolute path of the extracted executable; `Terminal=false` prevents a terminal window from opening.
@@ -134,7 +134,7 @@ To launch it from the application menu, save the following as `~/.local/share/ap
 [Desktop Entry]
 Type=Application
 Name=MetricContract
-Exec=/home/yourname/.local/bin/metriccontract-1.0.1-linux-x86_64-gui
+Exec=/home/yourname/.local/bin/metriccontract-1.1.0-linux-x86_64-gui
 Terminal=false
 Categories=Development;
 ```
@@ -142,8 +142,8 @@ Categories=Development;
 macOS requires a graphical session. After downloading the archive for your Mac's architecture (`arm64` for Apple Silicon, `x86_64` for Intel) and the manifest into the same directory, compare the archive hash with the matching entry in `SHA256SUMS.txt`, then extract and open the app (the example uses `arm64`):
 
 ```bash
-shasum -a 256 metriccontract-1.0.1-macos-arm64-gui.tar.gz
-tar -xzf metriccontract-1.0.1-macos-arm64-gui.tar.gz
+shasum -a 256 metriccontract-1.1.0-macos-arm64-gui.tar.gz
+tar -xzf metriccontract-1.1.0-macos-arm64-gui.tar.gz
 open metriccontract.app
 ```
 
@@ -195,7 +195,7 @@ PYTHONPATH=src python -m unittest discover -s tests -t .
 | `metriccontract check` | Compare current SQL with the contract baseline | PR gate / local verification |
 | `metriccontract accept` | Write current fingerprints back to the baseline after review | Intentional definition changes |
 | `metriccontract diff` | Compare two fingerprint YAML/JSON files | Cross-branch or cross-environment comparison |
-| `metriccontract report` | Generate Markdown / standalone HTML reports | Weekly reports, audits, PR artifacts |
+| `metriccontract report` | Generate Markdown, standalone HTML, JUnit XML, or SARIF reports | Weekly reports, audits, CI artifacts |
 | `metriccontract gui` | Launch single-window visual inspection and baseline confirmation | Import SQL locally and inspect field-level diffs |
 
 ### `init`
@@ -224,7 +224,7 @@ metriccontract check \
   --fail-on warn
 ```
 
-Output formats: `text` / `json` / `markdown`.
+Output formats: `text` / `json` / `markdown` / `junit` / `sarif`. The same formats work with `diff`.
 
 Check only SQL affected by the current Git changes:
 
@@ -298,6 +298,17 @@ metriccontract report \
 ```
 
 This generates a single-file `reports/metriccontract-report.html` with inline CSS and no CDN or network dependency. The top of the report includes status cards, pass rate, metric-status distribution, and a visualization of field-change severities.
+
+#### CI reports (v1.1.0)
+
+```bash
+metriccontract report --config examples/demo-warehouse/metriccontract.yaml --format junit --out reports
+metriccontract report --config examples/demo-warehouse/metriccontract.yaml --format sarif --out reports
+```
+
+These commands write `reports/metriccontract-report.xml` and `reports/metriccontract-report.sarif` in UTF-8. For stdout, use `check --format junit` or `diff --format sarif`. Both commands support either format.
+
+JUnit marks drift and missing implementations as failures, indeterminate results as errors, and new or unscanned metrics as skipped. SARIF 2.1.0 lists findings only; a clean check has no alerts. It includes a SQL statement start or parser line only when known. `--fail-on` controls the exit code, not the reported findings. Reports can contain SQL expressions and filter values; review them before sharing. [Status mapping and output contract](docs/public-interface.md#8-junit-xml-与-sarif-210v110)
 
 ### `gui`
 
@@ -447,7 +458,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: emmy470/metriccontract/action@v1.0.1
+      - uses: emmy470/metriccontract/action@v1.1.0
         with:
           config: metriccontract.yaml
           comment: true
@@ -461,7 +472,7 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-  - uses: emmy470/metriccontract/action@v1.0.1
+  - uses: emmy470/metriccontract/action@v1.1.0
     with:
       changed: true
       base_ref: ${{ github.event.pull_request.base.sha }}
@@ -571,7 +582,8 @@ dbt tests validate data quality; `metriccontract` verifies whether the metric de
 - **v1.0.0-rc.1**: Release candidate for the formal 1.0 gates. Adds outer-join order, repeated-join, top-level `DISTINCT`, and `QUALIFY` drift detection; reports cross-file unregistered same-alias metrics; extends the 10-dialect regression matrix; and verifies legacy v0.7.1–v0.9.x contracts and packaged desktop workflows.
 - **v1.0.0**: First stable release, promoted from v1.0.0-rc.1 after the formal release-gate verification.
 - **v1.0.1**: Distinguish invalid scan paths from unchanged SQL, track deleted sources in globs, and reject blank filters before updating baselines.
-- **Next**: SARIF / JUnit, GitLab CI / pre-commit, and later re-evaluation of CSV/Parquet result comparison.
+- **v1.1.0**: Optional JUnit XML and SARIF 2.1.0 reports without changes to existing output formats or exit codes.
+- **Next**: GitLab CI / pre-commit, accuracy and performance improvements. CSV/Parquet result comparison will be evaluated separately.
 
 ---
 

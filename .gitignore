@@ -58,6 +58,8 @@ examples/demo-warehouse/.scratch/
 metriccontract-reports/
 metriccontract-report.md
 metriccontract-report.html
+metriccontract-report.xml
+metriccontract-report.sarif
 metriccontract-error.log
 .metriccontract-*.bak
 *.log

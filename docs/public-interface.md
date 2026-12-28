@@ -136,3 +136,43 @@ JSON `version: 1` 或 Action 输入输出。旧契约缺少这些键时：
 - 当前 SQL 使用了外连接顺序、重复关联、顶层 `DISTINCT` 或 `QUALIFY` 时，按旧基线缺键为
   「未知（`warn`）」提示，并要求只读预览后再人工确认写回；
 - 不得把缺少的键自动当成已知空值，也不自动改写旧契约。
+
+## 8. JUnit XML 与 SARIF 2.1.0（v1.1.0）
+
+`check` 和 `diff` 通过 `--format junit` 或 `--format sarif` 把单份 UTF-8 报告写入标准输出。
+`report` 使用相同的渲染器，分别写入 `<out>/metriccontract-report.xml` 或
+`<out>/metriccontract-report.sarif`，标准输出只提示文件路径。默认格式及 Action 的 Markdown 评论不变。
+
+~~~bash
+metriccontract check --config examples/demo-warehouse/metriccontract.yaml --format junit
+metriccontract diff --base examples/fingerprints/gmv_base.yaml --head examples/fingerprints/gmv_head.yaml --format sarif
+~~~
+
+第一条命令返回 `0`，含 4 个通过用例；第二条使用故意漂移的指纹，返回 `1`，报告包含
+`time_grain` 和 `filters` 两个字段的变化。纯指纹比较没有 SQL 文件位置。
+
+| 指标状态 | JUnit XML | SARIF 2.1.0 |
+|---|---|---|
+| `pass` | 通过，若仅有信息级差异则保留在 `system-out` | 计入汇总，不生成告警 |
+| `drift` | `failure` | `metriccontract.drift`，按最高变更等级映射 `breaking → error`、`warn → warning` |
+| `new` | `skipped`，尚无可核对的基线 | `metriccontract.new`，`note` |
+| `missing` | `failure` | `metriccontract.missing`，`warning` |
+| `error` | `error` | `metriccontract.error`，`error` |
+| `unscanned` | `skipped`，未进入本次检查 | `metriccontract.unscanned`，`note` |
+
+**退出码与结论分开**。`--fail-on` 仅按第 1 节决定进程退出码，不能把真实的漂移或缺失改成通过。
+例如 `--fail-on never` 下缺失仍是 JUnit 失败，进程返回 `0`；输入、扫描或判定错误仍返回 `2`。
+流水线若按 JUnit 失败数另设门禁，其结果可能比 CLI 更严格。
+
+**扫描诊断**。JUnit 使用 `testsuites/testsuite`，每个指标对应一个 `metriccontract.metric` 用例；
+每条扫描错误另记一个 `metriccontract.scan` 错误用例，因而用例数可以大于指标数。两层计数均按实际用例汇总。
+SARIF 每个非通过指标对应一条结果，`properties` 保留指标名、状态和已有的完整字段变更。
+扫描错误另记为 `metriccontract.scan`，存在错误时 `invocations[0].executionSuccessful` 为 `false`。
+扫描警告与提示写入 JUnit 套件 `system-out` 和 SARIF `toolExecutionNotifications`，不算通过；
+有效范围内无 SQL 变更时为零用例、零告警。`runs[0].properties.summary` 与 JSON v1 的 `summary` 同口径。
+
+**位置与失败路径**。相对 SQL 来源以契约目录为基准，SARIF 输出以运行目录为基准的 URI，
+外部绝对路径使用 `file:` URI，统一斜杠并编码中文、空格和保留字符。仅在有依据时写入
+`region.startLine`，指向匹配语句的起始行或实际诊断行，不猜测列号。缺失、未检查、歧义或文件未知时不构造位置。
+参数解析成功后，若遇到契约缺失、YAML 损坏或 Git 不可用等可处理错误，两种格式仍生成错误报告；
+命令行语法错误或输出目录不可写时返回 `2`，不保证生成报告。报告仅在本地生成，可能包含 SQL 片段与路径，上传前应检查内容。

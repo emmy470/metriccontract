@@ -199,7 +199,7 @@ def scan_paths(
         try:
             sql, fallback_encoding, content = _read_sql(path)
         except (OSError, UnicodeDecodeError) as exc:
-            result.issues.append(ScanIssue(source=source, line=1, message=str(exc)))
+            result.issues.append(ScanIssue(source=source, message=str(exc)))
             continue
         if capture_digests:
             result.file_digests[path] = hashlib.sha256(content).digest()
@@ -209,7 +209,6 @@ def scan_paths(
             result.issues.append(
                 ScanIssue(
                     source=source,
-                    line=1,
                     message=f"非 UTF-8 文件，已按 {fallback_encoding} 解码",
                     severity="warn",
                 )
@@ -217,13 +216,11 @@ def scan_paths(
         try:
             statements = parse_statements(sql, dialect)
         except Exception as exc:
-            result.issues.append(
-                ScanIssue(
-                    source=source,
-                    line=parse_error_line(exc),
-                    message="SQL 解析失败: " + str(exc).splitlines()[0],
-                )
-            )
+            reason = str(exc).splitlines() or [type(exc).__name__]
+            issue = ScanIssue(source=source, message="SQL 解析失败: " + reason[0])
+            if (position := parse_error_line(exc)) is not None:
+                issue.line = position
+            result.issues.append(issue)
             continue
         for index, (statement, line) in enumerate(statements):
             try:
