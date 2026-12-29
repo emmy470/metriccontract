@@ -25,7 +25,7 @@ All notable changes to this project are documented in this file.
 - Reject blank `--path`, `--metric` and `--base-ref` values to prevent an
   unintended expansion of the baseline update scope.
 
-## [1.0.0] - 2026-12-19
+## [1.0.0] - 2026-12-22
 
 First stable release, promoted from `v1.0.0-rc.1` after the formal release-gate
 verification. Includes all changes from `1.0.0rc1`; no public-interface changes
